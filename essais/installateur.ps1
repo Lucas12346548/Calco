@@ -12,6 +12,7 @@ $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Calco.lnk'
 New-Item -ItemType Directory -Force $Captures | Out-Null
 $Captures = (Resolve-Path $Captures).Path
 Write-Host "Écran $([Mes]::Screen(1920, 1080))"
+[Mes]::Animations()
 [void][Mes]::SetCursorPos(5, 5)
 function Ouvrir([string[]]$a = @()) {
     $s = [Diagnostics.Stopwatch]::StartNew()
@@ -116,12 +117,11 @@ Write-Host "Dossier avec espaces et accents : bon, $((Get-ItemProperty $cle).Uni
 
 # Netteté : la fenêtre à quatre échelles.
 foreach ($e in 100, 125, 150, 200) {
-    $null = Ouvrir
-    [void][Mes]::PostMessage($h, 0x2E0, [IntPtr](96 * $e / 100 * 65537), [IntPtr]::Zero); Start-Sleep 1
+    $ms = Ouvrir @('/ECHELLE', "$e"); Start-Sleep 1
     Photo $h "$Captures/echelle-$e.png"
     $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r)
     $p.Refresh()
-    Write-Host ("Échelle $e % : fenêtre de $($r.r - $r.l) x $($r.b - $r.t), mémoire {0:n1} Mo privés, pic {1:n1} Mo" -f ($p.PrivateMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB))
+    Write-Host ("MESURE échelle $e % : affichée en {2:n0} ms, fenêtre de $($r.r - $r.l) x $($r.b - $r.t), mémoire {0:n1} Mo privés, pic {1:n1} Mo" -f ($p.PrivateMemorySize64 / 1MB), ($p.PeakWorkingSet64 / 1MB), $ms)
     [Mes]::Key($h, 27); [void]$p.WaitForExit(5000)
 }
 
@@ -136,6 +136,7 @@ Attendre 'désinstallation' 20 { [Mes]::Title($h) -eq 'Calco est désinstallé' 
 Start-Sleep 1; Photo $h "$Captures/7-desinstalle.png"; [Mes]::Key($h, 27)
 foreach ($x in "$autre\Calco", $cle, 'HKCU:\Software\Calco', $bureau, $menu) { if (Test-Path $x) { throw "il reste $x" } }
 if (-not (Test-Path $autre)) { throw 'un dossier de l utilisateur a été effacé' }
-Attendre 'effacement de la copie temporaire' 10 { -not (Get-ChildItem $env:TEMP -Filter 'Calco-desinstallation-*') }
+$q = Start-Process $setup '/S' -PassThru -Wait; Vider
+if ((Get-ChildItem $env:TEMP -Filter 'Calco-desinstallation-*').Count -gt 1) { throw 'les copies temporaires s accumulent' }
 Write-Host 'Installateur : tous les essais sont bons.'
 exit 0

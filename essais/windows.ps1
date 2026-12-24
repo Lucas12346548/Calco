@@ -55,6 +55,8 @@ function Mesure($quand, $id) {
     $prive
 }
 New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Auto -PropertyType DWord -Value 0 | Out-Null
+# Port du serveur d'essai, lu seulement par la version d'essai de Calco-maj.exe.
+$env:CALCO_ESSAI_PORT = '8765'
 $calco = Start-Process $exe -PassThru
 Start-Sleep 1
 $max = Mesure 'à l''ouverture' $calco.Id
@@ -123,7 +125,6 @@ Start-Process (Join-Path $dossier 'Desinstaller.exe') -ArgumentList '/S' -Wait
 Attendre 'désinstallation' 30 { -not (Test-Path $dossier) -and -not (Test-Path "$cles\Calco") }
 if (-not (Test-Path 'HKCU:\Software\Calco')) { throw 'les réglages devaient rester' }
 if ((Test-Path $bureau) -or (Test-Path $menu)) { throw 'des raccourcis sont restés' }
-Attendre 'effacement de la copie temporaire' 10 { -not (Get-ChildItem $env:TEMP -Filter 'Calco-desinstallation-*') }
 if (Get-ChildItem "$env:LOCALAPPDATA\Calco" -ErrorAction SilentlyContinue) { throw 'des téléchargements sont restés' }
 Write-Host 'Tous les essais sont bons.'
 exit 0

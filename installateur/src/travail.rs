@@ -162,6 +162,7 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     let size = files.iter().map(|f| f.1.len()).sum::<usize>() / 1024;
     register(job, size as u32)?;
     (job.step)(0.98, "Nettoyage");
+    clean_temp();
     delete_key(OLD_KEY);
     for n in OLD_FILES {
         let _ = fs::remove_file(job.folder.join(n));
@@ -452,33 +453,27 @@ pub fn uninstall(folder: &Path, erase: bool, step: &dyn Fn(f32, &'static str)) -
     Ok(())
 }
 
-/// Un programme ne peut pas s'effacer lui même : une copie temporaire fait le travail,
-/// et Windows la supprime quand elle se ferme.
-pub fn move_to_temp(me: &Path, silent: bool) -> Option<u32> {
-    use std::os::windows::io::AsRawHandle;
-    let dir = me.parent()?;
-    let copy = std::env::temp_dir().join(format!("Calco-desinstallation-{}.exe", std::process::id()));
-    // Second essai sans l'effacement automatique, si Windows refuse de lancer un fichier tenu ouvert.
-    for clean in [true, false] {
-        fs::copy(me, &copy).ok()?;
-        let held = OpenOptions::new()
-            .access_mode(DELETE | SYNCHRONIZE)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
-            .custom_flags(if clean { FILE_FLAG_DELETE_ON_CLOSE } else { 0 })
-            .open(&copy)
-            .ok()
-            .filter(|_| clean);
-        if let Some(h) = &held {
-            unsafe { SetHandleInformation(h.as_raw_handle(), HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT) };
-        }
-        let mut c = std::process::Command::new(&copy);
-        c.arg("/DEPUIS").arg(dir).current_dir(std::env::temp_dir());
-        if silent {
-            c.arg("/S");
-        }
-        if c.spawn().is_ok() {
-            return Some(0);
+/// Un programme ne peut pas s'effacer lui même : une copie temporaire fait le travail.
+/// Windows l'enlève avec les autres fichiers temporaires, ou la prochaine installation de Calco le fait.
+pub fn move_to_temp(me: &Path, silent: bool) -> bool {
+    clean_temp();
+    let Some(dir) = me.parent() else { return false };
+    let copy = std::env::temp_dir().join(format!("{TEMP_NAME}{}.exe", std::process::id()));
+    if fs::copy(me, &copy).is_err() {
+        return false;
+    }
+    let mut c = std::process::Command::new(&copy);
+    c.arg("/DEPUIS").arg(dir).current_dir(std::env::temp_dir());
+    if silent {
+        c.arg("/S");
+    }
+    c.spawn().is_ok()
+}
+const TEMP_NAME: &str = "Calco-desinstallation-";
+fn clean_temp() {
+    for f in fs::read_dir(std::env::temp_dir()).into_iter().flatten().flatten() {
+        if f.file_name().to_string_lossy().starts_with(TEMP_NAME) {
+            let _ = fs::remove_file(f.path());
         }
     }
-    None
 }

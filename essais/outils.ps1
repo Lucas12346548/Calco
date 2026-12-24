@@ -21,6 +21,13 @@ public static class Mes {
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string name; public short v, dv, size, extra; public int fields, x, y, o, fo; public short c, du, yr, tt, co;
     [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string form; public short logpix; public int bpp, w, h, flags, freq, a, b2, c2, d, e, f, g, h2; }
   public static string Screen(int w, int h) { var m = new DEVMODE(); m.size = (short)Marshal.SizeOf(m); EnumDisplaySettings(null, -1, ref m); m.w = w; m.h = h; m.fields = 0x180000; int r = ChangeDisplaySettings(ref m, 0); return w + "x" + h + " : " + r; }
+  [DllImport("user32.dll")] static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint f);
+  [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeout(IntPtr h, uint m, IntPtr w, string l, uint f, uint t, out IntPtr r);
+  // Un serveur Windows coupe les animations. Un PC normal les garde.
+  public static void Animations() { SystemParametersInfo(0x1043, 0, (IntPtr)1, 3); }
+  public static bool Topmost(IntPtr h) { return (GetWindowLong(h, -20) & 8) != 0; }
+  public static void ColorsChanged() { IntPtr r; SendMessageTimeout((IntPtr)0xffff, 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 2000, out r); }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   // Temps en millisecondes avant que la fenêtre soit visible.
   public static double Wait(string c, Stopwatch s, int max) { while (s.ElapsedMilliseconds < max) { var h = FindWindow(c, null); if (h != IntPtr.Zero && IsWindowVisible(h)) return s.Elapsed.TotalMilliseconds; Thread.SpinWait(2000); } return -1; }

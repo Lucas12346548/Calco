@@ -231,13 +231,15 @@ mod win {
         let silent = has("/S") || has("/VERYSILENT") || has("/SILENT");
         let value = |n: &str| args.iter().position(|a| a.eq_ignore_ascii_case(n)).and_then(|i| args.get(i + 1)).cloned();
         let Ok(me) = std::env::current_exe() else { return 1 };
+        // Pour les essais : /ECHELLE 200 dessine comme sur un écran réglé à 200 %.
+        let scale = value("/ECHELLE").and_then(|s| s.parse().ok());
         let pack = std::fs::read(&me).ok().and_then(paquet::open);
 
         if pack.is_none() {
             let Some(from) = value("/DEPUIS") else {
                 // Lancé depuis le dossier de Calco. Ailleurs, c'est un installateur abîmé.
                 if me.file_name().is_some_and(|n| n.eq_ignore_ascii_case(travail::UNINSTALLER)) {
-                    return travail::move_to_temp(&me, silent).map_or(1, |c| c as i32);
+                    return !travail::move_to_temp(&me, silent) as i32;
                 }
                 if !silent {
                     let (t, c) = (wide("Cet installateur est abîmé. Téléchargez le de nouveau."), wide("Calco"));
@@ -249,7 +251,7 @@ mod win {
             if silent {
                 return travail::uninstall(&folder, has("/REGLAGES"), &|_, _| {}).is_err() as i32;
             }
-            return unsafe { window(None, folder) };
+            return unsafe { window(None, folder, scale) };
         }
 
         // « /D dossier », ou « /D=dossier » comme avant, sans guillemets même avec des espaces.
@@ -273,10 +275,10 @@ mod win {
             }
             return !ok as i32;
         }
-        unsafe { window(pack, folder) }
+        unsafe { window(pack, folder, scale) }
     }
 
-    unsafe fn window(pack: Option<Pack>, folder: PathBuf) -> i32 {
+    unsafe fn window(pack: Option<Pack>, folder: PathBuf, scale: Option<u32>) -> i32 {
         unsafe {
             // Une seule fenêtre à la fois.
             CreateMutexW(null(), 0, wide("CalcoInstallation").as_ptr());
@@ -331,7 +333,7 @@ mod win {
             if hwnd.is_null() {
                 return 1;
             }
-            let dpi = GetDpiForWindow(hwnd).max(96);
+            let dpi = scale.map_or_else(|| GetDpiForWindow(hwnd), |s| s * 96 / 100).clamp(96, 480);
             let small = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, LoadImageW(inst, icon, IMAGE_ICON, small, small, LR_SHARED) as isize);
             let mut app = App {

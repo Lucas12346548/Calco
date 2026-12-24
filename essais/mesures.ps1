@@ -15,6 +15,7 @@ function Processeur($quand, $p, $action) {
     $p.Refresh(); $b = $p.TotalProcessorTime.TotalMilliseconds; [uint64]$c2 = 0; [void][Mes]::QueryProcessCycleTime($p.Handle, [ref]$c2)
     '{0} | {1} | processeur {2:n0} ms en {3:n1} s = {4:n3} % sur {5} coeurs | {6:n1} millions de cycles' -f $Nom, $quand, ($b-$a), $s.Elapsed.TotalSeconds, (100*($b-$a)/$s.Elapsed.TotalMilliseconds/$coeurs), $coeurs, (($c2-$c1)/1e6) | Write-Host
 }
+[Mes]::Animations()
 [void][Mes]::SetCursorPos(5, 5)
 $p = Start-Process $Exe -PassThru; $null = $p.Handle
 $h = [IntPtr]::Zero; $s = [Diagnostics.Stopwatch]::StartNew()
