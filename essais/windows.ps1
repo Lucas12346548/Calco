@@ -12,6 +12,8 @@ function Attendre($quoi, $secondes, $test) {
         if ((Get-Date) -gt $fin) {
             Get-Content "$env:LOCALAPPDATA\Calco\installation.log" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "JOURNAL $_" }
             Get-Process *Calco* | ForEach-Object { Write-Host "ENCORE OUVERT $($_.Name)" }
+            Get-ChildItem $dossier -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "RESTE $($_.FullName)" }
+            Write-Host "::error::$quoi : trop long"
             throw "$quoi : trop long"
         }
         Start-Sleep -Milliseconds 500

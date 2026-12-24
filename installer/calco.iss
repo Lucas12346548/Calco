@@ -74,6 +74,8 @@ Filename: "{app}\Calco.exe"; Flags: nowait; Check: Relancer
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\Calco"
+; Dossier créé par l'ancien installateur : Inno Setup ne l'enlève pas de lui même.
+Type: dirifempty; Name: "{app}"
 
 [Code]
 function Relancer: Boolean;
