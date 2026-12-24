@@ -116,7 +116,7 @@ Sur un écran réglé à 200 %, l'image de la fenêtre est quatre fois plus gran
 
 <a href="https://github.com/Lucas12346548/Calco/deployments/VirusTotal"><img src="https://raw.githubusercontent.com/Lucas12346548/Calco/virustotal/carte.svg" width="760" alt="Résultat de l'analyse VirusTotal de la dernière version"></a>
 
-Chaque nouvelle version passe chez [VirusTotal](https://www.virustotal.com), qui la teste avec environ 70 antivirus. Le résultat s'affiche ici tout seul, bon ou mauvais. Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
+Chaque nouvelle version passe chez [VirusTotal](https://www.virustotal.com), qui la teste avec environ 70 antivirus. Une version avec une seule détection n'est pas publiée. Le résultat de la dernière version s'affiche ici tout seul. Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
 
 Des antivirus peuvent signaler Calco, car il est récent et pas signé. Ouvre le rapport pour voir lesquels et sous quel nom. Un nom qui contient `!ml`, `Evo-gen` ou `ml.score` vient d'une détection automatique, sans virus connu reconnu. Si tu as un doute, ne lance pas le fichier : le code est public, tu peux le lire et le compiler.
 
@@ -161,7 +161,7 @@ Les fichiers arrivent dans `dist`. Les tests se lancent avec `cargo test --lib`.
 2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
 3. Envoie les changements sur la branche `main`.
 
-GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version, la fait analyser par VirusTotal, puis l'annonce sur Discord. Une version déjà publiée n'est pas remplacée.
+GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, la fait analyser par VirusTotal, publie la version seulement avec 0 détection, puis l'annonce sur Discord. Une version déjà publiée n'est pas remplacée.
 
 L'analyse utilise le secret `VT_API_KEY`. L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dépôt.
 

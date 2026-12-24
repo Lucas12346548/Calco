@@ -62,22 +62,52 @@ jobs:
         shell: pwsh
         run: ./essais/windows.ps1
 
+  # La version est-elle nouvelle ? Sinon rien à analyser ni à publier.
+  nouvelle:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée."
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  # Aucune version ne sort avec une détection sur VirusTotal.
+  virustotal:
+    needs: [nouvelle, compiler, essai]
+    if: needs.nouvelle.outputs.version != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/virustotal.yml
+    with:
+      version: ${{ needs.nouvelle.outputs.version }}
+    secrets:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+
   publier:
-    needs: [compiler, essai]
+    needs: [compiler, essai, virustotal]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-    outputs:
-      # Vide si la version était déjà publiée.
-      nouvelle: ${{ steps.publier.outputs.nouvelle }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: calco
           path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: virustotal
+          path: resultat
       - name: Publier si la version est nouvelle
-        id: publier
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -92,20 +122,10 @@ jobs:
             echo "Il manque la partie \"## Version $version\" dans CHANGEMENTS.md."
             exit 1
           fi
+          printf '\n' >> notes.md
+          cat resultat/notes.md >> notes.md
           gh release create "v$version" --target "$GITHUB_SHA" --title "Calco $version" --notes-file notes.md \
             "dist/Calco-$version-Installateur.exe" \
             "dist/Calco-$version-sans-installation.exe" \
             "dist/calco-update.txt#Fiche de la mise à jour automatique"
-          echo "nouvelle=v$version" >> "$GITHUB_OUTPUT"
-
-  # L'annonce Discord attend la fin de l'analyse pour montrer son résultat.
-  virustotal:
-    needs: publier
-    if: needs.publier.outputs.nouvelle != ''
-    permissions:
-      contents: write
-    uses: ./.github/workflows/virustotal.yml
-    with:
-      tag: ${{ needs.publier.outputs.nouvelle }}
-    secrets:
-      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          sh .github/carte.sh resultat "v$version"

@@ -1,13 +1,14 @@
-# Fait analyser chaque nouvelle version par VirusTotal.
+# Fait analyser chaque nouvelle version par VirusTotal AVANT de la publier.
+# Une seule détection, ou une analyse impossible, bloque la publication.
 # Le résultat va dans "Deployments" à droite du dépôt, dans la carte du README et dans les notes de la version.
 # Secret VT_API_KEY : la clé d'un compte VirusTotal gratuit.
 name: VirusTotal
 
 on:
-  # Appelé par "Publier" juste après la publication.
+  # Appelé par "Publier" avant la publication : analyse les fichiers compilés.
   workflow_call:
     inputs:
-      tag:
+      version:
         type: string
         required: true
     secrets:
@@ -32,16 +33,17 @@ jobs:
       - id: cle
         env:
           CLE: ${{ secrets.VT_API_KEY }}
+          AVANT: ${{ inputs.version }}
         run: |
-          if [ -n "$CLE" ]; then echo "presente=oui" >> "$GITHUB_OUTPUT"; else echo "::warning::Secret VT_API_KEY absent : pas d'analyse."; fi
+          if [ -n "$CLE" ]; then echo "presente=oui" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -n "$AVANT" ]; then echo "::error::Secret VT_API_KEY absent : la version $AVANT n'est pas publiée."; exit 1; fi
+          echo "::warning::Secret VT_API_KEY absent : pas d'analyse."
 
   analyser:
     needs: cle
     if: needs.cle.outputs.presente == 'oui'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # Une panne de VirusTotal ne bloque ni la version ni l'annonce.
-    continue-on-error: true
     permissions:
       contents: write
     environment:
@@ -49,23 +51,43 @@ jobs:
       url: ${{ steps.scan.outputs.url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Prendre les fichiers publiés
+      - name: Prendre les fichiers compilés
+        if: inputs.version != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: calco
+          path: programmes
+      - name: Prendre les fichiers déjà publiés
         id: version
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          AVANT: ${{ inputs.version }}
         run: |
-          [ -n "$TAG" ] || TAG=$(gh release view --json tagName --jq .tagName)
+          if [ -n "$AVANT" ]; then
+            TAG="v$AVANT"
+          else
+            [ -n "$TAG" ] || TAG=$(gh release view --json tagName --jq .tagName)
+            gh release download "$TAG" --pattern '*.exe' --dir programmes
+          fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-          gh release download "$TAG" --pattern '*.exe' --dir programmes
           ls -l programmes
       - name: Analyser
         id: scan
         env:
           VT_API_KEY: ${{ secrets.VT_API_KEY }}
           TAG: ${{ steps.version.outputs.tag }}
-        run: python3 .github/virustotal.py "${TAG#v}" resultat programmes/*.exe
+          AVANT: ${{ inputs.version }}
+        run: python3 .github/virustotal.py ${AVANT:+--bloquer} "${TAG#v}" resultat programmes/*.exe
+      # Avant une publication : "Publier" ajoute le résultat à la version qu'il crée.
+      - uses: actions/upload-artifact@v4
+        if: inputs.version != ''
+        with:
+          name: virustotal
+          path: resultat
+          if-no-files-found: error
       - name: Ajouter le résultat aux notes de la version
+        if: inputs.version == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
@@ -76,6 +98,7 @@ jobs:
           cat resultat/notes.md >> notes.md
           gh release edit "$TAG" --notes-file notes.md
       - name: Mettre à jour la carte et le badge
+        if: inputs.version == ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.version.outputs.tag }}
