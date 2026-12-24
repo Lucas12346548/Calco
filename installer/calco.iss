@@ -79,6 +79,8 @@ var
   i: Integer;
 begin
   Result := False;
+  if not WizardSilent then
+    Exit;
   for i := 1 to ParamCount do
     if CompareText(ParamStr(i), '/RELANCER') = 0 then
       Result := True;

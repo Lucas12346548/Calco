@@ -9,7 +9,11 @@ $maj = Join-Path $dossier 'Calco-maj.exe'
 function Attendre($quoi, $secondes, $test) {
     $fin = (Get-Date).AddSeconds($secondes)
     while (-not (& $test)) {
-        if ((Get-Date) -gt $fin) { throw "$quoi : trop long" }
+        if ((Get-Date) -gt $fin) {
+            Get-Content "$env:LOCALAPPDATA\Calco\installation.log" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "JOURNAL $_" }
+            Get-Process *Calco* | ForEach-Object { Write-Host "ENCORE OUVERT $($_.Name)" }
+            throw "$quoi : trop long"
+        }
         Start-Sleep -Milliseconds 500
     }
 }
