@@ -1,0 +1,4 @@
+# Aucun fichier Visual C++ à installer à côté de Calco.
+[target.x86_64-pc-windows-msvc]
+# /Brepro : le même code donne le même fichier, octet pour octet.
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/Brepro"]

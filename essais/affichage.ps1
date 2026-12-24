@@ -1,14 +1,8 @@
 # L'image à l'écran après des dessins partiels doit être la même qu'après un dessin complet.
 param([string]$Exe)
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
-function Photo($h) {
-    $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r)
-    $b = New-Object Drawing.Bitmap ($r.r - $r.l), ($r.b - $r.t)
-    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.l, $r.t, 0, 0, $b.Size); $g.Dispose()
-    $m = New-Object IO.MemoryStream; $b.Save($m, [Drawing.Imaging.ImageFormat]::Png)
-    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($m.ToArray())); $b.Dispose()
-}
+. "$PSScriptRoot/outils.ps1"
+function Image($h) { Photo $h "$env:TEMP/photo.png"; (Get-FileHash "$env:TEMP/photo.png").Hash }
 $p = Start-Process $Exe -PassThru
 Start-Sleep 3
 $h = [Mes]::FindWindow('CalcoWindow', [NullString]::Value)
@@ -24,9 +18,9 @@ $etapes = [ordered]@{
 }
 foreach ($e in $etapes.Keys) {
     & $etapes[$e]; [void][Mes]::SetCursorPos(5, 5); Start-Sleep 2
-    $partiel = Photo $h
+    $partiel = Image $h
     [void][Mes]::ShowWindow($h, 6); Start-Sleep 1; [void][Mes]::ShowWindow($h, 9); Start-Sleep 2
-    $complet = Photo $h
+    $complet = Image $h
     if ($partiel -ne $complet) { throw "affichage différent : $e" }
     Write-Host "affichage | $e | dessin partiel et complet identiques | $($partiel.Substring(0, 8))"
 }

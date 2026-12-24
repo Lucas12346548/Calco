@@ -1,0 +1,57 @@
+# Fonctions communes aux essais : souris, clavier, fenêtres et captures.
+if (-not ('Mes' -as [type])) {
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices; using System.Threading; using System.Diagnostics; using System.Text;
+public static class Mes {
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr c);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int ChangeDisplaySettings(ref DEVMODE m, int f);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern bool EnumDisplaySettings(string d, int n, ref DEVMODE m);
+  [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong c);
+  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
+  [StructLayout(LayoutKind.Sequential, CharSet=CharSet.Unicode)] public struct DEVMODE {
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string name; public short v, dv, size, extra; public int fields, x, y, o, fo; public short c, du, yr, tt, co;
+    [MarshalAs(UnmanagedType.ByValTStr, SizeConst=32)] public string form; public short logpix; public int bpp, w, h, flags, freq, a, b2, c2, d, e, f, g, h2; }
+  public static string Screen(int w, int h) { var m = new DEVMODE(); m.size = (short)Marshal.SizeOf(m); EnumDisplaySettings(null, -1, ref m); m.w = w; m.h = h; m.fields = 0x180000; int r = ChangeDisplaySettings(ref m, 0); return w + "x" + h + " : " + r; }
+  public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
+  // Temps en millisecondes avant que la fenêtre soit visible.
+  public static double Wait(string c, Stopwatch s, int max) { while (s.ElapsedMilliseconds < max) { var h = FindWindow(c, null); if (h != IntPtr.Zero && IsWindowVisible(h)) return s.Elapsed.TotalMilliseconds; Thread.SpinWait(2000); } return -1; }
+  public static double WaitTitle(IntPtr h, string t, Stopwatch s, int max) { while (s.ElapsedMilliseconds < max) { if (Title(h) == t) return s.Elapsed.TotalMilliseconds; Thread.SpinWait(2000); } return -1; }
+  public static void Move(IntPtr h, double x, double y) { R r; GetWindowRect(h, out r); SetCursorPos(r.l + (int)x, r.t + (int)y); }
+  public static void Click(IntPtr h, double x, double y) { Move(h, x, y); Thread.Sleep(30); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(30); mouse_event(4,0,0,0,UIntPtr.Zero); }
+  // Balaie les touches pendant n secondes, comme une souris qui passe dessus.
+  public static void Sweep(IntPtr h, int seconds) { var s = Stopwatch.StartNew(); int i = 0; while (s.Elapsed.TotalSeconds < seconds) { Move(h, 30 + (i*7)%280, 270 + ((i*7)/280*64)%300); i++; Thread.Sleep(8); } }
+  public static void Keys(IntPtr h, string t, int ms) { foreach (char c in t) { PostMessage(h, 0x102, (IntPtr)c, IntPtr.Zero); Thread.Sleep(ms); } }
+  public static void Key(IntPtr h, int k) { PostMessage(h, 0x100, (IntPtr)k, IntPtr.Zero); }
+}
+'@
+}
+[void][Mes]::SetProcessDpiAwarenessContext([IntPtr](-4))
+Add-Type -AssemblyName System.Drawing
+function Attendre($quoi, $secondes, $test) {
+    $fin = (Get-Date).AddSeconds($secondes)
+    while (-not (& $test)) {
+        if ((Get-Date) -gt $fin) {
+            Get-Process *Calco* | ForEach-Object { Write-Host "ENCORE OUVERT $($_.Name)" }
+            if ($dossier) { Get-ChildItem $dossier -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "RESTE $($_.FullName)" } }
+            Write-Host "::error::$quoi : trop long"
+            throw "$quoi : trop long"
+        }
+        Start-Sleep -Milliseconds 100
+    }
+}
+function Fenetre($classe) { [Mes]::FindWindow($classe, [NullString]::Value) }
+function Photo($h, $fichier) {
+    $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r)
+    $b = New-Object Drawing.Bitmap ($r.r - $r.l), ($r.b - $r.t)
+    $g = [Drawing.Graphics]::FromImage($b); $g.CopyFromScreen($r.l, $r.t, 0, 0, $b.Size); $g.Dispose()
+    $b.Save($fichier, [Drawing.Imaging.ImageFormat]::Png); $b.Dispose()
+}

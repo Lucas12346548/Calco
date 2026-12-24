@@ -5,23 +5,25 @@ use ab_glyph::{Font, FontRef, Glyph, GlyphId, PxScale, ScaleFont, point};
 pub enum Weight {
     Regular,
     Medium,
+    Bold,
+    /// Lettres du logo.
+    Word,
 }
 
 pub struct Fonts {
-    regular: FontRef<'static>,
-    medium: FontRef<'static>,
+    faces: Vec<FontRef<'static>>,
 }
 
 impl Fonts {
+    /// Une police par graisse, dans l'ordre de `Weight`.
+    pub fn new(files: &[&'static [u8]]) -> Self {
+        Self { faces: files.iter().map(|b| FontRef::try_from_slice(b).expect("police intégrée")).collect() }
+    }
     pub fn load() -> Self {
-        let load = |b: &'static [u8]| FontRef::try_from_slice(b).expect("police intégrée");
-        Self {
-            regular: load(include_bytes!("../assets/rubik-400.ttf")),
-            medium: load(include_bytes!("../assets/rubik-500.ttf")),
-        }
+        Self::new(&[include_bytes!("../assets/rubik-400.ttf"), include_bytes!("../assets/rubik-500.ttf")])
     }
     fn get(&self, w: Weight) -> &FontRef<'static> {
-        if w == Weight::Regular { &self.regular } else { &self.medium }
+        &self.faces[w as usize]
     }
 
     /// Largeur du texte en unités logiques.
@@ -83,13 +85,15 @@ pub struct Canvas<'a> {
     region: [i32; 4],
     /// Opacité appliquée à tout ce qui est dessiné.
     pub opacity: f32,
+    /// Espace ajouté entre les lettres, en cadratins.
+    pub spacing: f32,
     pub fonts: &'a Fonts,
 }
 
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32, s: f32, fonts: &'a Fonts) -> Self {
         assert!(buf.len() >= (w * h) as usize);
-        Self { buf, w, h, s, clip: [0, 0, w, h], region: [0, 0, w, h], opacity: 1.0, fonts }
+        Self { buf, w, h, s, clip: [0, 0, w, h], region: [0, 0, w, h], opacity: 1.0, spacing: 0.0, fonts }
     }
 
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -154,6 +158,25 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Forme libre : distance signée et couleur en unités logiques.
+    pub fn shade(&mut self, b: [f32; 4], dist: impl Fn(f32, f32) -> f32, paint: impl Fn(f32, f32) -> (u32, f32)) {
+        let s = self.s;
+        let x0 = ((b[0] * s).floor() as i32 - 1).max(self.clip[0]);
+        let y0 = ((b[1] * s).floor() as i32 - 1).max(self.clip[1]);
+        let x1 = (((b[0] + b[2]) * s).ceil() as i32 + 1).min(self.clip[2]);
+        let y1 = (((b[1] + b[3]) * s).ceil() as i32 + 1).min(self.clip[3]);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let (px, py) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+                let c = 0.5 - dist(px, py) * s;
+                if c > 0.0 {
+                    let (color, a) = paint(px, py);
+                    self.blend(x, y, color, c.min(1.0) * a);
+                }
+            }
+        }
+    }
+
     pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32, alpha: f32) {
         if alpha <= 0.003 {
             return;
@@ -210,7 +233,7 @@ impl<'a> Canvas<'a> {
 
     /// Largeur du texte en unités logiques.
     pub fn measure(&self, t: &str, size: f32, w: Weight) -> f32 {
-        self.fonts.measure(t, size, w)
+        self.fonts.measure(t, size, w) + self.spacing * size * t.chars().count().saturating_sub(1) as f32
     }
 
     /// Dessine à partir de la gauche, `y` étant la ligne de base.
@@ -261,7 +284,7 @@ impl<'a> Canvas<'a> {
                     });
                 }
             }
-            pen += adv;
+            pen += adv + self.spacing * size * s;
         }
     }
 

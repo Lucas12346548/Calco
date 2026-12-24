@@ -6,19 +6,7 @@ $dossier = Join-Path $env:LOCALAPPDATA 'Programs\Calco'
 $exe = Join-Path $dossier 'Calco.exe'
 $maj = Join-Path $dossier 'Calco-maj.exe'
 
-function Attendre($quoi, $secondes, $test) {
-    $fin = (Get-Date).AddSeconds($secondes)
-    while (-not (& $test)) {
-        if ((Get-Date) -gt $fin) {
-            Get-Content "$env:LOCALAPPDATA\Calco\installation.log" -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "JOURNAL $_" }
-            Get-Process *Calco* | ForEach-Object { Write-Host "ENCORE OUVERT $($_.Name)" }
-            Get-ChildItem $dossier -Recurse -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "RESTE $($_.FullName)" }
-            Write-Host "::error::$quoi : trop long"
-            throw "$quoi : trop long"
-        }
-        Start-Sleep -Milliseconds 500
-    }
-}
+. "$PSScriptRoot/outils.ps1"
 function Code($argument) {
     $p = Start-Process $maj -ArgumentList $argument -PassThru
     $null = $p.Handle
@@ -26,24 +14,36 @@ function Code($argument) {
     $p.ExitCode
 }
 
-# Une ancienne version déjà installée, avec l'ancien installateur : elle doit être remplacée proprement.
-$ancien = Join-Path $env:TEMP 'Calco-1.1.0.exe'
-Invoke-WebRequest 'https://github.com/Lucas12346548/Calco/releases/download/v1.1.0/Calco-1.1.0-Installateur.exe' -OutFile $ancien
-Start-Process $ancien -ArgumentList '/S' -Wait
-if (-not (Test-Path (Join-Path $dossier 'Desinstaller.exe'))) { throw "la 1.1.0 ne s'est pas installée" }
-
-# Installation
-$p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait
-if ($p.ExitCode -ne 0 -or -not (Test-Path $exe) -or -not (Test-Path $maj)) { throw "installation : code $($p.ExitCode)" }
+# Les anciennes versions déjà installées doivent être remplacées proprement, Calco ouvert, avec les mots que leur mise à jour envoie.
 $cles = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
-if ((Test-Path "$dossier\Desinstaller.exe") -or (Test-Path "$cles\Calco") -or -not (Test-Path "$cles\Calco_is1")) { throw "l'ancienne version a laissé des restes" }
-Write-Host 'Remplacement de la 1.1.0 : bon.'
+$bureau = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Calco.lnk'
+$menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Calco.lnk'
+foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELANCER /LOG=x'))) {
+    $ancien = Join-Path $env:TEMP "Calco-$($v[0]).exe"
+    Invoke-WebRequest "https://github.com/Lucas12346548/Calco/releases/download/v$($v[0])/Calco-$($v[0])-Installateur.exe" -OutFile $ancien
+    Start-Process $ancien -ArgumentList $v[1] -Wait
+    if (-not (Test-Path $exe)) { throw "la $($v[0]) ne s'est pas installée" }
+    New-Item -Force 'HKCU:\Software\Calco' | Out-Null
+    New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Theme -PropertyType DWord -Value 5 | Out-Null
+    $vieux = Start-Process $exe -PassThru
+    Start-Sleep 2
+    $p = Start-Process $setup -ArgumentList $v[2] -PassThru -Wait
+    if ($p.ExitCode -ne 0 -or (Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "mise à jour depuis la $($v[0]) : code $($p.ExitCode)" }
+    if (-not $vieux.HasExited) { throw 'l ancien Calco est resté ouvert' }
+    Attendre 'réouverture' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
+    Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
+    if ((Get-ItemProperty 'HKCU:\Software\Calco').Theme -ne 5) { throw 'le thème est perdu' }
+    $f = Get-ItemProperty "$cles\Calco"
+    if ($f.DisplayVersion -ne $version -or $f.EstimatedSize -lt 500 -or -not $f.DisplayIcon -or (Test-Path "$cles\Calco_is1")) { throw 'fiche Windows fausse' }
+    $noms = (Get-ChildItem $dossier | Sort-Object Name).Name -join ' '
+    if ($noms -ne 'Calco-maj.exe Calco.exe Desinstaller.exe') { throw "restes : $noms" }
+    if (-not (Test-Path $menu)) { throw 'raccourci du menu Démarrer perdu' }
+    Write-Host "Mise à jour depuis la $($v[0]), Calco ouvert : bonne. Fichiers : $noms"
+}
 
 # RAM : la mémoire privée est le chiffre du Gestionnaire des tâches.
 # La recherche de mise à jour est coupée pour ne mesurer que Calco.
 New-Item -Force 'HKCU:\Software\Calco' | Out-Null
-$heure = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
-New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Verification -PropertyType DWord -Value $heure | Out-Null
 function Mesure($quand, $id) {
     $c = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id"
     $prive = [math]::Round($c.WorkingSetPrivate / 1MB, 2)
@@ -52,6 +52,7 @@ function Mesure($quand, $id) {
     Write-Host "RAM ${quand} : $prive Mo dans le Gestionnaire des tâches, $total Mo avec les fichiers partagés de Windows, $alloue Mo alloués"
     $prive
 }
+New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Auto -PropertyType DWord -Value 0 | Out-Null
 $calco = Start-Process $exe -PassThru
 Start-Sleep 1
 $max = Mesure 'à l''ouverture' $calco.Id
@@ -85,7 +86,14 @@ try {
     $attendu = (Get-FileHash $maj).Hash
     Copy-Item essai/Calco-maj.exe $maj -Force
     if ((Code 'verifier') -ne 9000000) { throw 'version 9.0.0 non trouvée' }
-    if ((Code 'installer') -ne 0) { throw 'installation de la mise à jour refusée' }
+    # Par les paramètres de Calco : vérifier, lire les nouveautés, installer.
+    $h = Fenetre 'CalcoWindow'
+    [void][Mes]::SetForegroundWindow($h)
+    [Mes]::Click($h, 135, 23); Start-Sleep 1
+    [Mes]::Click($h, 170, 460); Start-Sleep 3
+    Photo $h (Join-Path $PWD 'maj-trouvee.png')
+    if ((Get-ItemProperty 'HKCU:\Software\Calco').Disponible -ne 9000000) { throw 'le bouton Vérifier maintenant ne marche pas' }
+    [Mes]::Click($h, 207, 23)
     Attendre 'remplacement des fichiers' 60 { (Test-Path $maj) -and (Get-FileHash $maj).Hash -eq $attendu }
     Attendre 'relance de Calco' 30 { $calco.HasExited -and (Get-Process Calco -ErrorAction SilentlyContinue) }
 
@@ -94,11 +102,26 @@ try {
     if ((Code 'installer') -ne 1) { throw 'un installateur modifié a été accepté' }
     Set-Content $fiche '<html>'
     if ((Code 'verifier') -ne 1) { throw 'une fiche abîmée a été acceptée' }
+    $env:CALCO_ESSAI_PORT = '9'
+    if ((Code 'verifier') -ne 2) { throw 'l absence de connexion n est pas reconnue' }
+    $env:CALCO_ESSAI_PORT = '8765'
+    # L'historique revient après la mise à jour : Calco le redonne quand on lui demande de se fermer.
+    $h = Fenetre 'CalcoWindow'
+    [void][Mes]::PostMessage($h, 0x8001, [IntPtr]::Zero, [IntPtr]::Zero)
+    $hist = "$env:LOCALAPPDATA\Calco\historique.txt"
+    Attendre 'sauvegarde de l''historique' 10 { Test-Path $hist }
+    if ((Get-Content $hist).Count -ne 40) { throw "historique : $((Get-Content $hist).Count) lignes au lieu de 40" }
+    Write-Host 'Historique gardé pendant la mise à jour : 40 calculs sur 40.'
+    $null = Start-Process $exe
+    Attendre 'réouverture' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
 } finally { Stop-Process -Id $serveur.Id -Force }
 
 # Désinstallation, avec Calco ouvert
-Start-Process (Join-Path $dossier 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
-Attendre 'désinstallation' 30 { -not (Test-Path $dossier) }
-if (Test-Path 'HKCU:\Software\Calco') { throw 'des réglages sont restés' }
+Start-Process (Join-Path $dossier 'Desinstaller.exe') -ArgumentList '/S' -Wait
+Attendre 'désinstallation' 30 { -not (Test-Path $dossier) -and -not (Test-Path "$cles\Calco") }
+if (-not (Test-Path 'HKCU:\Software\Calco')) { throw 'les réglages devaient rester' }
+if ((Test-Path $bureau) -or (Test-Path $menu)) { throw 'des raccourcis sont restés' }
+Attendre 'effacement de la copie temporaire' 10 { -not (Get-ChildItem $env:TEMP -Filter 'Calco-desinstallation-*') }
+if (Get-ChildItem "$env:LOCALAPPDATA\Calco" -ErrorAction SilentlyContinue) { throw 'des téléchargements sont restés' }
 Write-Host 'Tous les essais sont bons.'
 exit 0

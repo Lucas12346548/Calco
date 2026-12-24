@@ -2,28 +2,7 @@
 # Exemple : ./essais/mesures.ps1 dist/Calco.exe "1.3.0"
 param([string]$Exe, [string]$Nom = 'Calco', [int]$Repos = 60, [switch]$SansClavier)
 $ErrorActionPreference = 'Stop'
-if (-not ('Mes' -as [type])) {
-Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Threading; using System.Diagnostics;
-public static class Mes {
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t);
-  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r);
-  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
-  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
-  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
-  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
-  [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr h, out ulong c);
-  [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
-  public static void Move(IntPtr h, double x, double y) { R r; GetWindowRect(h, out r); SetCursorPos(r.l + (int)x, r.t + (int)y); }
-  public static void Click(IntPtr h, double x, double y) { Move(h, x, y); Thread.Sleep(15); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(15); mouse_event(4,0,0,0,UIntPtr.Zero); }
-  // Balaie les touches pendant n secondes, comme une souris qui passe dessus.
-  public static void Sweep(IntPtr h, int seconds) { var s = Stopwatch.StartNew(); int i = 0; while (s.Elapsed.TotalSeconds < seconds) { Move(h, 30 + (i*7)%280, 270 + ((i*7)/280*64)%300); i++; Thread.Sleep(8); } }
-  public static void Keys(IntPtr h, string t, int ms) { foreach (char c in t) { PostMessage(h, 0x102, (IntPtr)c, IntPtr.Zero); Thread.Sleep(ms); } }
-}
-'@
-}
+. "$PSScriptRoot/outils.ps1"
 $coeurs = [Environment]::ProcessorCount
 function Memoire($quand, $p) {
     $p.Refresh()

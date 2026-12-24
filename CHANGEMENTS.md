@@ -1,5 +1,15 @@
 # Changements
 
+## Version 1.3.0
+1. Nouvel installateur, dessiné et écrit pour Calco. Il s'ouvre et installe en moins d'une seconde.
+2. Bouton Paramètres à côté de l'épingle : thème, animations et mises à jour. Touche S.
+3. Dix nouveaux thèmes : Noir OLED, Blanc pur, Nord, Sakura, Forêt, Océan, Coucher de soleil, Violet néon, Rétro LCD et Café.
+4. Option Suivre Windows : Calco passe du clair au sombre avec lui.
+5. Les nouveautés d'une version s'affichent dans Calco avant de l'installer, avec la progression du téléchargement.
+6. Beaucoup moins de processeur : Calco redessine seulement ce qui change et dort le reste du temps.
+7. Moins de mémoire privée, sans forcer Windows à la vider.
+8. L'historique reste là pendant une mise à jour.
+
 ## Version 1.2.0
 1. Huit thèmes : Pétrole, Nuit, Cerise, Maquis, Charbon, Sable, Givre et Lilas. Le bouton est en haut à gauche, ou touche T. Calco garde ton choix.
 2. Nouvelles animations : ouverture du clavier, onde sur la touche cliquée, chiffres qui glissent, vague après le signe égal, secousse en cas d'erreur.

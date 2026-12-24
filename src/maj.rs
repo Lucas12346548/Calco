@@ -156,8 +156,13 @@ mod win {
         }
         let folder = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Calco");
         // Les anciens téléchargements partent avant le nouveau.
-        let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).ok()?;
+        for f in std::fs::read_dir(&folder).ok()?.flatten() {
+            let n = f.file_name().to_string_lossy().into_owned();
+            if n.starts_with("Calco-") && n.ends_with("-Installateur.exe") {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
         let file = folder.join(&name);
         std::fs::write(&file, &body).ok()?;
         // Fichier gardé ouvert en lecture seule : personne ne peut le remplacer entre le contrôle et le lancement.
