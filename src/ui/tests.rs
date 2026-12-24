@@ -66,7 +66,7 @@ fn zones_et_robustesse() {
         ui.draw_changes(&mut Canvas::new(&mut a, w, h, s, &fonts));
         // Au repos, plus rien n'est demandé.
         assert!(!ui.tick(0.016) && ui.dirty_n == 0);
-        assert!(ui.draw_changes(&mut Canvas::new(&mut a, w, h, s, &fonts)).is_none());
+        assert!(ui.draw_changes(&mut Canvas::new(&mut a, w, h, s, &fonts)).is_empty());
     }
 }
 
@@ -81,7 +81,9 @@ fn zone_du_survol() {
     assert!(ui.pointer_move(50.0, 340.0));
     assert!(!ui.pointer_move(52.0, 341.0), "bouger sur la même touche ne réveille rien");
     ui.tick(0.016);
-    let r = ui.draw_changes(&mut Canvas::new(&mut buf, W as i32, H as i32, 1.0, &fonts)).unwrap();
+    let r = ui.draw_changes(&mut Canvas::new(&mut buf, W as i32, H as i32, 1.0, &fonts));
+    assert_eq!(r.len(), 1);
+    let r = r[0];
     assert!((r[2] - r[0]) * (r[3] - r[1]) < 6000, "{r:?}");
 }
 

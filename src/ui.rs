@@ -1,16 +1,25 @@
 //! Interface : disposition, états, animations et rendu. Indépendant de Windows.
-use crate::canvas::{Canvas, Weight, mix};
+use crate::canvas::{Canvas, Fonts, Weight, mix};
 use crate::engine::{self, Editor, Val};
-use crate::theme::{NAMES, Palette, THEMES};
+use crate::theme::{COUNT, DEFAULT_DARK, DEFAULT_LIGHT, NAMES, Palette, THEMES, is_light};
+use settings::Settings;
 use std::cell::Cell;
 use Weight::{Medium, Regular};
+
+mod settings;
 
 pub const W: f32 = 340.0;
 pub const H: f32 = 580.0;
 const RADIUS: f32 = 14.0;
 const PAD: f32 = 14.0;
 const PANEL_Y: f32 = 198.0;
-const LIST_Y: f32 = PANEL_Y + 48.0;
+/// Haut des paramètres : ils prennent toute la fenêtre sous la barre.
+const SETTINGS_Y: f32 = 46.0;
+/// Hauteur de l'en-tête d'un panneau.
+const HEAD: f32 = 48.0;
+const DISPLAY: [f32; 4] = [0.0, 44.0, W, PANEL_Y - 44.0];
+const ICONS: [f32; 4] = [0.0, 0.0, W, 48.0];
+const FULL: [f32; 4] = [0.0, 0.0, W, H];
 const ITEM_H: f32 = 62.0;
 const HISTORY_MAX: usize = 50;
 const BIG: f32 = 56.0;
@@ -31,6 +40,13 @@ pub enum Act {
     History,
     Themes,
     Theme(usize),
+    Settings,
+    /// Flèche de retour d'un panneau.
+    Return,
+    Follow,
+    Animations,
+    Auto,
+    Check,
     Pin,
     Minimize,
     Close,
@@ -46,8 +62,10 @@ pub enum Effect {
     None,
     Copy,
     Update,
-    /// Garder ce thème pour la prochaine fois.
-    Theme(usize),
+    /// Chercher une nouvelle version.
+    Check,
+    /// Garder les réglages pour la prochaine fois.
+    Save,
     Pin(bool),
     Minimize,
     Close,
@@ -63,15 +81,47 @@ enum Style {
     Icon,
 }
 
+/// Réglages gardés entre deux ouvertures.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Prefs {
+    pub theme: usize,
+    /// Suivre le mode clair ou sombre de Windows.
+    pub follow: bool,
+    pub dark: usize,
+    pub light: usize,
+    pub animations: bool,
+    /// Chercher une version au lancement.
+    pub auto: bool,
+}
+
+impl Default for Prefs {
+    fn default() -> Self {
+        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true }
+    }
+}
+
 /// Où en est la mise à jour.
-#[derive(Clone, PartialEq, Default)]
-pub enum Update {
+#[derive(Clone, Copy, PartialEq, Default, Debug)]
+pub enum Phase {
     #[default]
-    None,
-    /// Version prête à installer, par exemple « 1.2.0 ».
-    Ready(String),
-    Working,
+    Idle,
+    Checking,
+    UpToDate,
+    Offline,
+    /// GitHub répond mal.
+    Unreachable,
+    /// Une version est prête à installer.
+    Ready,
+    /// Téléchargement, en pour cent.
+    Downloading(u8),
+    Installing,
     Failed,
+}
+
+/// La nouvelle version et ses nouveautés, déjà coupées en lignes. Vrai : début d'un point.
+struct News {
+    version: String,
+    lines: Vec<(bool, String)>,
 }
 
 struct Key {
@@ -89,6 +139,7 @@ struct Key {
 enum Panel {
     History,
     Themes,
+    Settings,
 }
 
 pub struct Ui {
@@ -116,27 +167,45 @@ pub struct Ui {
     /// Onde lumineuse sur le clavier après « = », en secondes.
     wave: f32,
     intro: f32,
-    theme: usize,
+    prefs: Prefs,
+    /// Windows est en mode clair.
+    system_light: bool,
+    /// Windows autorise les animations.
+    system_motion: bool,
     from: Palette,
+    to: usize,
     pal_t: f32,
     panel: f32,
     panel_open: bool,
     kind: Panel,
     /// Temps depuis l'ouverture du panneau, pour l'arrivée des lignes une par une.
     panel_t: f32,
-    chosen: [f32; 8],
-    card_hover: [f32; 8],
+    chosen: [f32; COUNT],
+    card_hover: [f32; COUNT],
+    follow_t: f32,
+    follow_hover: f32,
+    /// Existe seulement quand les paramètres sont ouverts.
+    settings: Option<Box<Settings>>,
+    /// Le choix du thème a été ouvert depuis les paramètres.
+    from_settings: bool,
     scroll: f32,
     scroll_to: f32,
     item_hover: Option<usize>,
     hover: Option<Act>,
     down: Option<Act>,
     pinned: bool,
-    update: Update,
+    phase: Phase,
+    news: Option<Box<News>>,
+    /// Faux pour la version sans installation, qui ne se met pas à jour.
+    can_update: bool,
+    /// Date de la dernière vérification, déjà écrite en clair.
+    checked: String,
     /// Apparition du bouton de mise à jour.
     pill: f32,
     pill_hover: f32,
-    pub motion: bool,
+    /// Zones à redessiner.
+    dirty: [[f32; 4]; 6],
+    dirty_n: usize,
 }
 
 fn inside(r: [f32; 4], x: f32, y: f32) -> bool {
@@ -149,6 +218,17 @@ fn ease(t: f32) -> f32 {
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
+}
+
+fn grow(r: [f32; 4], m: f32) -> [f32; 4] {
+    [r[0] - m, r[1] - m, r[2] + 2.0 * m, r[3] + 2.0 * m]
+}
+fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
+    [x, y, (a[0] + a[2]).max(b[0] + b[2]) - x, (a[1] + a[3]).max(b[1] + b[3]) - y]
+}
+fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] <= b[0] + b[2] && b[0] <= a[0] + a[2] && a[1] <= b[1] + b[3] && b[1] <= a[1] + a[3]
 }
 
 /// Fait avancer un compte jusqu'à `end`. Renvoie vrai s'il a bougé.
@@ -184,6 +264,7 @@ impl Ui {
         add(Act::History, [10.0, 8.0, 34.0, 30.0], Style::Icon);
         add(Act::Themes, [46.0, 8.0, 34.0, 30.0], Style::Icon);
         add(Act::Pin, [82.0, 8.0, 34.0, 30.0], Style::Icon);
+        add(Act::Settings, [118.0, 8.0, 34.0, 30.0], Style::Icon);
         add(Act::Minimize, [W - 80.0, 8.0, 34.0, 30.0], Style::Icon);
         add(Act::Close, [W - 44.0, 8.0, 34.0, 30.0], Style::Icon);
 
@@ -235,103 +316,280 @@ impl Ui {
             shake: 1.0,
             wave: WAVE,
             intro: 0.0,
-            theme: 0,
+            prefs: Prefs::default(),
+            system_light: false,
+            system_motion: true,
             from: THEMES[0],
+            to: 0,
             pal_t: 1.0,
             panel: 0.0,
             panel_open: false,
             kind: Panel::History,
             panel_t: 9.0,
-            chosen: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
-            card_hover: [0.0; 8],
+            chosen: std::array::from_fn(|i| (i == 0) as u8 as f32),
+            card_hover: [0.0; COUNT],
+            follow_t: 0.0,
+            follow_hover: 0.0,
+            settings: None,
+            from_settings: false,
             scroll: 0.0,
             scroll_to: 0.0,
             item_hover: None,
             hover: None,
             down: None,
             pinned: false,
-            update: Update::None,
+            phase: Phase::Idle,
+            news: None,
+            can_update: false,
+            checked: String::new(),
             pill: 0.0,
             pill_hover: 0.0,
-            motion: true,
+            dirty: [FULL; 6],
+            dirty_n: 1,
         }
     }
 
+    /// Demande de redessiner une zone. Deux zones qui se touchent n'en font qu'une.
+    fn mark(&mut self, mut r: [f32; 4]) {
+        let mut i = 0;
+        while i < self.dirty_n {
+            if overlap(self.dirty[i], r) {
+                r = union(self.dirty[i], r);
+                self.dirty_n -= 1;
+                self.dirty[i] = self.dirty[self.dirty_n];
+                i = 0;
+            } else {
+                i += 1;
+            }
+        }
+        if self.dirty_n == self.dirty.len() {
+            self.dirty_n -= 1;
+            r = union(self.dirty[self.dirty_n], r);
+            return self.mark(r);
+        }
+        self.dirty[self.dirty_n] = r;
+        self.dirty_n += 1;
+    }
+    pub fn mark_all(&mut self) {
+        self.dirty_n = 1;
+        self.dirty[0] = FULL;
+    }
+
+    /// Haut du panneau ouvert.
+    fn top(&self) -> f32 {
+        if self.kind == Panel::Settings { SETTINGS_Y } else { PANEL_Y }
+    }
+    fn list_y(&self) -> f32 {
+        self.top() + HEAD
+    }
+    fn panel_rect(&self) -> [f32; 4] {
+        [0.0, self.top(), W, H - self.top()]
+    }
     fn list_h(&self) -> f32 {
-        H - LIST_Y - 8.0
+        H - self.list_y() - 8.0
+    }
+    fn content_h(&self) -> f32 {
+        match self.kind {
+            Panel::History => self.history.len() as f32 * ITEM_H,
+            Panel::Themes => 62.0 + COUNT.div_ceil(2) as f32 * 80.0,
+            Panel::Settings => self.settings_rows().1,
+        }
     }
     fn max_scroll(&self) -> f32 {
-        (self.history.len() as f32 * ITEM_H - self.list_h()).max(0.0)
+        (self.content_h() - self.list_h()).max(0.0)
     }
     fn forget_rect() -> [f32; 4] {
         [W - PAD - 66.0, PANEL_Y + 8.0, 70.0, 32.0]
     }
+    fn return_rect(&self) -> Option<[f32; 4]> {
+        let arrow = self.kind == Panel::Settings || (self.kind == Panel::Themes && self.from_settings);
+        arrow.then(|| [PAD - 4.0, self.top() + 9.0, 34.0, 30.0])
+    }
 
-    /// Applique un thème sans animation, au démarrage.
-    pub fn set_theme(&mut self, i: usize) {
-        self.theme = if i < THEMES.len() { i } else { 0 };
-        self.from = THEMES[self.theme];
+    fn motion(&self) -> bool {
+        self.prefs.animations && self.system_motion
+    }
+    pub fn set_system_motion(&mut self, on: bool) {
+        self.system_motion = on;
+    }
+
+    pub fn prefs(&self) -> Prefs {
+        self.prefs
+    }
+    /// Reprend les réglages gardés, sans animation. Un numéro inconnu redevient le thème de base.
+    pub fn set_prefs(&mut self, p: Prefs, system_light: bool) {
+        let ok = |i: usize, d: usize| if i < COUNT { i } else { d };
+        self.prefs = Prefs { theme: ok(p.theme, 0), dark: ok(p.dark, DEFAULT_DARK), light: ok(p.light, DEFAULT_LIGHT), ..p };
+        self.system_light = system_light;
+        self.to = self.wanted();
+        self.from = THEMES[self.to];
         self.pal_t = 1.0;
-        self.chosen = [0.0; 8];
-        self.chosen[self.theme] = 1.0;
+        self.chosen = std::array::from_fn(|i| (i == self.to) as u8 as f32);
+        self.follow_t = self.prefs.follow as u8 as f32;
+        self.mark_all();
+    }
+    /// Windows vient de passer en clair ou en sombre.
+    pub fn set_system_light(&mut self, light: bool) {
+        self.system_light = light;
+        self.go_to_theme();
+    }
+    fn wanted(&self) -> usize {
+        match (self.prefs.follow, self.system_light) {
+            (false, _) => self.prefs.theme,
+            (true, true) => self.prefs.light,
+            (true, false) => self.prefs.dark,
+        }
+    }
+    /// Passe en fondu au thème voulu par les réglages.
+    fn go_to_theme(&mut self) {
+        let to = self.wanted();
+        if to != self.to {
+            self.from = self.palette();
+            self.to = to;
+            self.pal_t = 0.0;
+            self.mark_all();
+        }
     }
     fn palette(&self) -> Palette {
-        self.from.blend(&THEMES[self.theme], ease(self.pal_t))
+        self.from.blend(&THEMES[self.to], ease(self.pal_t))
     }
+    /// Place d'une carte dans la liste, avant défilement.
     fn card(i: usize) -> [f32; 4] {
         let w = (W - 2.0 * PAD - 8.0) / 2.0;
-        [PAD + (i % 2) as f32 * (w + 8.0), LIST_Y + 2.0 + (i / 2) as f32 * 80.0, w, 72.0]
+        [PAD + (i % 2) as f32 * (w + 8.0), 62.0 + (i / 2) as f32 * 80.0, w, 72.0]
+    }
+    const FOLLOW: [f32; 4] = [PAD, 2.0, W - 2.0 * PAD, 50.0];
+    /// Passe de la liste à la fenêtre.
+    fn placed(&self, r: [f32; 4]) -> [f32; 4] {
+        [r[0], r[1] + self.list_y() - self.scroll, r[2], r[3]]
     }
 
-    pub fn set_update(&mut self, u: Update) {
-        self.update = u;
+    pub fn set_can_update(&mut self, yes: bool) {
+        self.can_update = yes;
+    }
+    pub fn set_checked(&mut self, when: String) {
+        self.checked = when;
+        self.mark_panel();
+    }
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+    pub fn set_phase(&mut self, p: Phase) {
+        self.phase = p;
+        self.scroll_to = self.scroll_to.min(self.max_scroll());
+        self.mark(grow(Self::pill_rect(), 14.0));
+        self.mark_panel();
+    }
+    /// Garde la nouvelle version et coupe ses nouveautés à la largeur du panneau.
+    pub fn set_news(&mut self, version: &str, notes: &[&str], fonts: &Fonts) {
+        let mut lines = Vec::new();
+        for n in notes.iter().take(20) {
+            let text = n.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '*' | ' '));
+            for (i, l) in fonts.wrap(text, settings::NOTE, Regular, settings::NOTE_W).into_iter().enumerate() {
+                lines.push((i == 0, l));
+            }
+        }
+        self.news = Some(Box::new(News { version: version.into(), lines }));
+        self.set_phase(Phase::Ready);
+    }
+    pub fn forget_news(&mut self) {
+        self.news = None;
+    }
+    fn mark_panel(&mut self) {
+        if self.panel > 0.0 || self.panel_open {
+            let r = self.panel_rect();
+            self.mark(r);
+        }
+    }
+    /// Le bouton du haut existe seulement quand une version est connue.
+    fn pill_shown(&self) -> bool {
+        self.news.is_some() && matches!(self.phase, Phase::Ready | Phase::Downloading(_) | Phase::Installing | Phase::Failed)
     }
     fn pill_rect() -> [f32; 4] {
-        [121.0, 9.0, 134.0, 28.0]
+        [156.0, 9.0, 102.0, 28.0]
+    }
+
+    /// Historique au format texte, pour le garder pendant une mise à jour.
+    pub fn export_history(&self) -> String {
+        self.history.iter().map(|(t, v)| format!("{}\t{t}\n", engine::store(*v))).collect()
+    }
+    pub fn import_history(&mut self, text: &str) {
+        for l in text.lines().take(HISTORY_MAX) {
+            if let Some((v, t)) = l.split_once('\t').and_then(|(v, t)| Some((engine::unstore(v)?, t))) {
+                self.history.push((t.chars().take(400).collect(), v));
+            }
+        }
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Act> {
-        if matches!(self.update, Update::Ready(_) | Update::Failed) && inside(Self::pill_rect(), x, y) {
+        if self.pill_shown() && matches!(self.phase, Phase::Ready | Phase::Failed) && inside(Self::pill_rect(), x, y) {
             return Some(Act::Update);
         }
-        if let Some(k) = self.keys.iter().find(|k| inside(k.r, x, y)) {
-            if !(self.panel_open && y >= PANEL_Y) {
+        let covered = self.panel_open && y >= self.top();
+        if !covered {
+            if let Some(k) = self.keys.iter().find(|k| inside(k.r, x, y)) {
                 return Some(k.act);
             }
+            return inside([PAD, 60.0, W - 2.0 * PAD, 130.0], x, y).then_some(Act::Copy);
         }
-        if self.panel_open && y >= PANEL_Y {
-            if self.kind == Panel::Themes {
-                return (0..THEMES.len()).find(|&i| inside(Self::card(i), x, y)).map(Act::Theme);
-            }
-            if !self.history.is_empty() && inside(Self::forget_rect(), x, y) {
-                return Some(Act::ForgetAll);
-            }
-            if y >= LIST_Y && y < H - 8.0 && x > 8.0 && x < W - 8.0 {
-                let i = ((y - LIST_Y + self.scroll) / ITEM_H) as usize;
-                if i < self.history.len() {
-                    return Some(Act::Item(i));
-                }
-            }
+        if self.return_rect().is_some_and(|r| inside(r, x, y)) {
+            return Some(Act::Return);
+        }
+        if self.kind == Panel::History && !self.history.is_empty() && inside(Self::forget_rect(), x, y) {
+            return Some(Act::ForgetAll);
+        }
+        if y < self.list_y() || y >= H - 8.0 {
             return None;
         }
-        inside([PAD, 60.0, W - 2.0 * PAD, 130.0], x, y).then_some(Act::Copy)
+        let ly = y - self.list_y() + self.scroll;
+        match self.kind {
+            Panel::Themes if inside(Self::FOLLOW, x, ly) => Some(Act::Follow),
+            Panel::Themes => (0..COUNT).find(|&i| inside(Self::card(i), x, ly)).map(Act::Theme),
+            Panel::Settings => self.settings_rows().0.into_iter().flatten().find(|(_, r)| inside(*r, x, ly)).map(|(a, _)| a),
+            Panel::History => {
+                let i = (ly / ITEM_H) as usize;
+                (x > 8.0 && x < W - 8.0 && i < self.history.len()).then_some(Act::Item(i))
+            }
+        }
     }
 
     /// Vrai si le point sert à déplacer la fenêtre.
     pub fn is_drag_zone(&self, x: f32, y: f32) -> bool {
-        y < 60.0 && self.hit(x, y).is_none()
+        y < 60.0 && self.hit(x, y).is_none() && !(self.panel_open && y >= self.top())
     }
 
+    /// Renvoie vrai si l'élément survolé a changé. Sinon, rien à redessiner.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
         let h = self.hit(x, y);
         let changed = h != self.hover;
-        self.hover = h;
-        self.item_hover = if let Some(Act::Item(i)) = h { Some(i) } else { None };
+        if changed {
+            self.set_hover(h);
+        }
         changed
     }
-    pub fn pointer_leave(&mut self) {
-        self.hover = None;
-        self.item_hover = None;
+    pub fn pointer_leave(&mut self) -> bool {
+        let changed = self.hover.is_some();
+        self.set_hover(None);
+        changed
+    }
+    fn set_hover(&mut self, h: Option<Act>) {
+        for a in [self.hover, h] {
+            match a {
+                Some(Act::Item(i)) => {
+                    let y = self.list_y() + i as f32 * ITEM_H - self.scroll;
+                    self.mark([0.0, y, W, ITEM_H]);
+                }
+                Some(Act::ForgetAll) => self.mark(Self::forget_rect()),
+                Some(Act::Return) => {
+                    if let Some(r) = self.return_rect() {
+                        self.mark(r);
+                    }
+                }
+                _ => {}
+            }
+        }
+        self.hover = h;
+        self.item_hover = if let Some(Act::Item(i)) = h { Some(i) } else { None };
     }
 
     /// Les touches de calcul réagissent dès l'appui, les autres au relâchement.
@@ -357,20 +615,41 @@ impl Ui {
             _ => Effect::None,
         }
     }
-    pub fn wheel(&mut self, notches: f32) {
-        if self.panel_open && self.kind == Panel::History {
-            self.scroll_to = (self.scroll_to - notches * ITEM_H).clamp(0.0, self.max_scroll());
+    pub fn wheel(&mut self, notches: f32) -> bool {
+        let to = (self.scroll_to - notches * 72.0).clamp(0.0, self.max_scroll());
+        let moves = self.panel_open && to != self.scroll_to;
+        if moves {
+            self.scroll_to = to;
         }
+        moves
     }
 
-    /// Échap ferme l'historique, puis efface le calcul.
-    pub fn escape(&mut self) {
-        let a = match (self.panel_open, self.kind) {
-            (true, Panel::History) => Act::History,
-            (true, Panel::Themes) => Act::Themes,
-            _ => Act::Clear,
-        };
-        self.act(a);
+    /// Échap ferme le panneau ouvert, puis efface le calcul.
+    pub fn escape(&mut self) -> Effect {
+        self.act(if self.panel_open { Act::Return } else { Act::Clear })
+    }
+
+    fn open(&mut self, kind: Panel) {
+        if self.kind != kind || !self.panel_open {
+            self.mark_panel();
+            // Un autre panneau repart du bas.
+            if self.kind != kind {
+                self.panel = 0.0;
+            }
+            self.kind = kind;
+            self.panel_open = true;
+            self.panel_t = 0.0;
+            self.scroll = 0.0;
+            self.scroll_to = 0.0;
+            self.settings = (kind == Panel::Settings).then(|| Box::new(Settings::new(&self.prefs)));
+        }
+        self.set_hover(None);
+        self.mark_all();
+    }
+    fn close(&mut self) {
+        self.panel_open = false;
+        self.set_hover(None);
+        self.mark(ICONS);
     }
 
     pub fn act(&mut self, a: Act) -> Effect {
@@ -379,7 +658,10 @@ impl Ui {
             k.ripple = 0.0;
             k.at = (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0);
         }
-        self.copied = 0.0;
+        if self.copied > 0.0 {
+            self.copied = 0.0;
+            self.mark(DISPLAY);
+        }
         match a {
             Act::Ch(c) => {
                 self.ed.push(c);
@@ -401,43 +683,91 @@ impl Ui {
             Act::Item(i) => {
                 if let Some(&(_, v)) = self.history.get(i) {
                     self.ed.recall(v);
-                    self.panel_open = false;
+                    self.close();
                 }
             }
-            Act::History | Act::Themes => {
-                let kind = if a == Act::Themes { Panel::Themes } else { Panel::History };
-                self.panel_open = !self.panel_open || self.kind != kind;
-                if self.panel_open {
-                    self.kind = kind;
-                    self.panel_t = 0.0;
-                    self.scroll = 0.0;
-                    self.scroll_to = 0.0;
+            Act::History | Act::Themes | Act::Settings => {
+                let kind = match a {
+                    Act::Themes => Panel::Themes,
+                    Act::Settings => Panel::Settings,
+                    _ => Panel::History,
+                };
+                if self.panel_open && self.kind == kind {
+                    self.close();
+                } else {
+                    self.from_settings = kind == Panel::Themes && self.panel_open && self.kind == Panel::Settings;
+                    self.open(kind);
                 }
-                self.pointer_leave();
+                return Effect::None;
+            }
+            Act::Return => {
+                if self.kind == Panel::Themes && self.from_settings {
+                    self.open(Panel::Settings);
+                } else {
+                    self.close();
+                }
                 return Effect::None;
             }
             Act::Theme(i) => {
-                if i == self.theme || i >= THEMES.len() {
+                if i >= COUNT {
                     return Effect::None;
                 }
-                self.from = self.palette();
-                self.theme = i;
-                self.pal_t = 0.0;
-                return Effect::Theme(i);
+                // Choisir un thème précis coupe « Suivre Windows », mais il le reprendra pour le clair ou le sombre.
+                self.prefs.theme = i;
+                self.prefs.follow = false;
+                if is_light(i) {
+                    self.prefs.light = i;
+                } else {
+                    self.prefs.dark = i;
+                }
+                self.go_to_theme();
+                return Effect::Save;
+            }
+            Act::Follow => {
+                self.prefs.follow = !self.prefs.follow;
+                // En sortant, le thème affiché reste.
+                if !self.prefs.follow {
+                    self.prefs.theme = self.to;
+                }
+                self.go_to_theme();
+                self.mark_panel();
+                return Effect::Save;
+            }
+            Act::Animations => {
+                self.prefs.animations = !self.prefs.animations;
+                self.mark_panel();
+                return Effect::Save;
+            }
+            Act::Auto => {
+                self.prefs.auto = !self.prefs.auto;
+                self.mark_panel();
+                return Effect::Save;
+            }
+            Act::Check => {
+                if matches!(self.phase, Phase::Checking | Phase::Downloading(_) | Phase::Installing) || !self.can_update {
+                    return Effect::None;
+                }
+                self.set_phase(Phase::Checking);
+                return Effect::Check;
             }
             Act::ForgetAll => {
                 self.history = Vec::new();
                 self.scroll_to = 0.0;
                 self.scroll = 0.0;
                 self.pointer_leave();
+                self.mark_panel();
                 return Effect::None;
             }
             Act::Pin => {
                 self.pinned = !self.pinned;
+                self.mark(ICONS);
                 return Effect::Pin(self.pinned);
             }
             Act::Update => {
-                self.update = Update::Working;
+                if self.news.is_none() || matches!(self.phase, Phase::Checking | Phase::Downloading(_) | Phase::Installing) {
+                    return Effect::None;
+                }
+                self.set_phase(Phase::Downloading(0));
                 self.pointer_leave();
                 return Effect::Update;
             }
@@ -445,6 +775,7 @@ impl Ui {
             Act::Close => return Effect::Close,
             Act::Copy => {
                 self.copied = 1.4;
+                self.mark(DISPLAY);
                 return Effect::Copy;
             }
         }
@@ -459,13 +790,17 @@ impl Ui {
     }
 
     fn equals(&mut self) {
+        self.mark(DISPLAY);
+        if self.panel_open && self.kind == Panel::History {
+            self.mark_panel();
+        }
         match self.ed.equals() {
             Ok(Some((text, v))) => {
                 self.main = engine::format(v);
                 self.top = text.clone();
                 self.note.clear();
                 self.error = false;
-                self.settle = if self.motion { 0.0 } else { 1.0 };
+                self.settle = if self.motion() { 0.0 } else { 1.0 };
                 self.wave = 0.0;
                 self.slide = 1.0;
                 self.history.insert(0, (text, v));
@@ -482,6 +817,7 @@ impl Ui {
     }
 
     fn refresh(&mut self) {
+        self.mark(DISPLAY);
         self.error = false;
         self.settle = 1.0;
         let main = if self.ed.expr.is_empty() { "0".into() } else { engine::pretty(&self.ed.expr, self.ed.ans) };
@@ -510,55 +846,133 @@ impl Ui {
         self.act(Act::Copy)
     }
 
-    /// Avance les animations. Renvoie vrai tant qu'il faut redessiner.
+    /// Avance les animations et note les zones qui bougent. Renvoie faux quand tout est arrêté : la fenêtre peut dormir.
     pub fn tick(&mut self, dt: f32) -> bool {
-        let dt = if self.motion { dt.min(0.05) } else { 10.0 };
+        let dt = if self.motion() { dt.min(0.05) } else { 10.0 };
         let mut busy = false;
-        for k in &mut self.keys {
-            let over = self.hover == Some(k.act) && !(self.panel_open && k.r[1] >= PANEL_Y);
-            busy |= chase(&mut k.hover, over as u8 as f32, 22.0, dt);
+        for i in 0..self.keys.len() {
+            let top = self.top();
+            let k = &mut self.keys[i];
+            let over = self.hover == Some(k.act) && !(self.panel_open && k.r[1] >= top);
             let held = self.down == Some(k.act) && over;
-            busy |= chase(&mut k.press, held as u8 as f32, 13.0, dt);
+            let mut moves = chase(&mut k.hover, over as u8 as f32, 22.0, dt);
+            moves |= chase(&mut k.press, held as u8 as f32, 13.0, dt);
+            moves |= run(&mut k.ripple, 1.0, dt / 0.38);
+            if moves {
+                let r = grow(k.r, 4.0);
+                self.mark(r);
+                busy = true;
+            }
         }
-        busy |= chase(&mut self.pill, (self.update != Update::None) as u8 as f32, 9.0, dt);
-        busy |= chase(&mut self.pill_hover, (self.hover == Some(Act::Update)) as u8 as f32, 22.0, dt);
-        busy |= chase(&mut self.panel, self.panel_open as u8 as f32, 17.0, dt);
-        busy |= chase(&mut self.scroll, self.scroll_to, 20.0, dt);
-        for k in &mut self.keys {
-            busy |= run(&mut k.ripple, 1.0, dt / 0.38);
+        let shown = self.pill_shown() as u8 as f32;
+        let mut pill = chase(&mut self.pill, shown, 9.0, dt);
+        pill |= chase(&mut self.pill_hover, (self.hover == Some(Act::Update)) as u8 as f32, 22.0, dt);
+        if pill {
+            self.mark(grow(Self::pill_rect(), 14.0));
         }
-        busy |= run(&mut self.settle, 1.0, dt / 0.3);
-        busy |= run(&mut self.slide, 1.0, dt / 0.14);
-        busy |= run(&mut self.ghost_t, 1.0, dt / 0.25);
-        busy |= run(&mut self.note_t, 1.0, dt / 0.16);
-        busy |= run(&mut self.shake, 1.0, dt / 0.4);
-        busy |= run(&mut self.wave, WAVE, dt);
-        busy |= run(&mut self.intro, INTRO, dt);
-        busy |= run(&mut self.pal_t, 1.0, dt / 0.35);
+
+        let mut panel = chase(&mut self.panel, self.panel_open as u8 as f32, 17.0, dt);
+        panel |= chase(&mut self.scroll, self.scroll_to, 20.0, dt);
         if self.panel > 0.0 || self.panel_open {
-            busy |= run(&mut self.panel_t, 0.7, dt);
+            panel |= run(&mut self.panel_t, 0.75, dt);
         }
-        busy |= chase(&mut self.size, self.fit.get(), 24.0, dt);
-        for i in 0..THEMES.len() {
-            busy |= chase(&mut self.chosen[i], (i == self.theme) as u8 as f32, 14.0, dt);
-            busy |= chase(&mut self.card_hover[i], (self.hover == Some(Act::Theme(i))) as u8 as f32, 20.0, dt);
+        for i in 0..COUNT {
+            panel |= chase(&mut self.chosen[i], (i == self.to) as u8 as f32, 14.0, dt);
+            panel |= chase(&mut self.card_hover[i], (self.hover == Some(Act::Theme(i))) as u8 as f32, 20.0, dt);
         }
+        panel |= chase(&mut self.follow_t, self.prefs.follow as u8 as f32, 18.0, dt);
+        panel |= chase(&mut self.follow_hover, (self.hover == Some(Act::Follow)) as u8 as f32, 20.0, dt);
+        let (hover, prefs) = (self.hover, self.prefs);
+        if let Some(s) = &mut self.settings {
+            panel |= s.tick(hover, &prefs, dt);
+        }
+        if panel {
+            let r = self.panel_rect();
+            self.mark(r);
+        }
+        // Panneau fermé : sa mémoire est rendue.
+        if !self.panel_open && self.panel == 0.0 {
+            self.settings = None;
+        }
+
+        let mut display = run(&mut self.settle, 1.0, dt / 0.3);
+        display |= run(&mut self.slide, 1.0, dt / 0.14);
+        if run(&mut self.ghost_t, 1.0, dt / 0.25) {
+            display = true;
+            if self.ghost_t >= 1.0 {
+                self.ghost = String::new();
+            }
+        }
+        display |= run(&mut self.note_t, 1.0, dt / 0.16);
+        display |= run(&mut self.shake, 1.0, dt / 0.4);
+        display |= chase(&mut self.size, self.fit.get(), 24.0, dt);
         if self.copied > 0.0 {
-            // La durée d'affichage reste la même sans animations.
+            // La durée d'affichage reste la même sans animations. Entre les deux fondus, l'image ne change pas.
+            let still = self.copied < 1.2 && self.copied > 0.2;
             self.copied -= dt.min(0.05);
             busy = true;
+            display |= !still || self.copied <= 0.2;
         }
-        busy
+        if display {
+            self.mark(DISPLAY);
+        }
+
+        let mut keyboard = run(&mut self.wave, WAVE, dt);
+        keyboard |= run(&mut self.intro, INTRO, dt);
+        if keyboard {
+            self.mark([0.0, PANEL_Y, W, H - PANEL_Y]);
+        }
+        let palette = run(&mut self.pal_t, 1.0, dt / 0.35);
+        if palette {
+            self.mark_all();
+        }
+        busy | pill | panel | display | keyboard | palette
+    }
+
+    /// Termine toutes les animations d'un coup, pour une fenêtre réduite ou cachée.
+    pub fn finish(&mut self) {
+        self.copied = 0.0;
+        for _ in 0..400 {
+            if !self.tick(0.05) {
+                break;
+            }
+        }
+        self.mark_all();
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty_n > 0
+    }
+    /// Redessine seulement les zones qui ont changé. Renvoie ces zones en pixels : gauche, haut, droite, bas.
+    pub fn draw_changes(&mut self, c: &mut Canvas) -> Vec<[i32; 4]> {
+        let mut out = Vec::new();
+        for i in 0..std::mem::take(&mut self.dirty_n) {
+            let r = self.dirty[i];
+            let p = Canvas::pixels(r, c.s, c.w, c.h);
+            if p[0] >= p[2] || p[1] >= p[3] {
+                continue;
+            }
+            c.set_region(r);
+            self.draw(c);
+            out.push(p);
+        }
+        out
     }
 
     pub fn draw(&self, c: &mut Canvas) {
         let p = &self.palette();
         c.backdrop(p.bg_top, p.bg_bottom);
-        self.draw_display(c, p);
-        if self.panel < 0.999 {
+        let covered = self.panel >= 1.0 && self.kind == Panel::Settings;
+        if c.touches(DISPLAY) && !covered {
+            self.draw_display(c, p);
+        }
+        if self.panel < 1.0 {
             let eq = self.keys.last().map_or((W, H), |k| (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0));
             for k in self.keys.iter().filter(|k| k.style != Style::Icon) {
                 let (cx, cy) = (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0);
+                if !c.touches([k.r[0] - 4.0, k.r[1] - 4.0, k.r[2] + 8.0, k.r[3] + 30.0]) {
+                    continue;
+                }
                 // Onde après « = » : elle part de la touche et traverse le clavier.
                 let far = ((cx - eq.0).powi(2) + (cy - eq.1).powi(2)).sqrt();
                 let near = 1.0 - (far - self.wave / WAVE * 480.0).abs() / 70.0;
@@ -569,13 +983,17 @@ impl Ui {
                 draw_key(c, p, k, wave, seen);
             }
         }
-        if self.panel > 0.001 {
+        if self.panel > 0.0 && c.touches(self.panel_rect()) {
             self.draw_panel(c, p);
         }
-        for k in self.keys.iter().filter(|k| k.style == Style::Icon) {
-            self.draw_icon(c, p, k);
+        if c.touches(ICONS) {
+            for k in self.keys.iter().filter(|k| k.style == Style::Icon) {
+                if c.touches(grow(k.r, 4.0)) {
+                    self.draw_icon(c, p, k);
+                }
+            }
+            self.draw_pill(c, p);
         }
-        self.draw_pill(c, p);
         c.finish(RADIUS, p.border, 0.55);
     }
 
@@ -586,21 +1004,22 @@ impl Ui {
         let t = ease(self.settle);
 
         // Taille du texte principal selon la place.
-        let fit = |c: &Canvas, s: &str| {
-            let w = c.measure(s, BIG, Regular);
+        let fonts = c.fonts;
+        let fit = |s: &str| {
+            let w = fonts.measure(s, BIG, Regular);
             (BIG * (room / w.max(1.0)).min(1.0)).max(25.0)
         };
-        let target = fit(c, &self.main);
+        let target = fit(&self.main);
         self.fit.set(target);
         c.clip(x0, 44.0, room + 2.0, 150.0);
         if self.ghost_t < 1.0 {
             c.opacity = 1.0 - self.ghost_t;
-            let size = fit(c, &self.ghost);
+            let size = fit(&self.ghost);
             c.text_right(&self.ghost, x1, main_y - 34.0 * ease(self.ghost_t), size, Regular, p.text, 1.0);
             c.opacity = ease(self.ghost_t);
         }
         if !self.top.is_empty() {
-            let from = fit(c, &self.top);
+            let from = fit(&self.top);
             let s = lerp(from, SMALL, t);
             c.text_right(&self.top, x1, lerp(main_y, top_y, t), s, Regular, mix(p.text, p.dim, t), 1.0);
         }
@@ -650,6 +1069,7 @@ impl Ui {
             Act::Pin => self.pinned,
             Act::History => self.panel_open && self.kind == Panel::History,
             Act::Themes => self.panel_open && self.kind == Panel::Themes,
+            Act::Settings => self.panel_open && self.kind == Panel::Settings,
             _ => false,
         };
         let close = k.act == Act::Close;
@@ -680,6 +1100,17 @@ impl Ui {
                 c.polyline(&[(cx - 2.3, cy - 7.0), (cx - 2.3, cy - 2.0), (cx - 5.0, cy + 1.6), (cx + 5.0, cy + 1.6), (cx + 2.3, cy - 2.0), (cx + 2.3, cy - 7.0)], l, color, 1.0);
                 c.line((cx, cy + 1.6), (cx, cy + 7.2), l, color, 1.0);
             }
+            Act::Settings => {
+                // L'engrenage tourne d'un cran au clic.
+                let turn = ease(k.ripple) * std::f32::consts::FRAC_PI_4;
+                c.ring(cx, cy, 5.1, l, color, 1.0);
+                c.ring(cx, cy, 1.9, 1.4, color, 1.0);
+                for i in 0..8 {
+                    let a = turn + i as f32 * std::f32::consts::FRAC_PI_4;
+                    let (sin, cos) = a.sin_cos();
+                    c.line((cx + 5.9 * cos, cy + 5.9 * sin), (cx + 7.0 * cos, cy + 7.0 * sin), 2.2, color, 1.0);
+                }
+            }
             Act::Minimize => c.line((cx - 5.0, cy), (cx + 5.0, cy), l, color, 1.0),
             _ => {
                 c.line((cx - 4.5, cy - 4.5), (cx + 4.5, cy + 4.5), l, color, 1.0);
@@ -694,14 +1125,21 @@ impl Ui {
         }
         let [x, y, w, h] = Self::pill_rect();
         let y = y - (1.0 - self.pill) * 12.0;
-        let (text, fill, ink) = match &self.update {
-            Update::None => return,
-            Update::Ready(v) => (format!("Installer la {v}"), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
-            Update::Working => ("Installation…".into(), p.key_op, p.op_ink),
-            Update::Failed => ("Échec, réessayer".into(), mix(p.key_op, p.glow, self.pill_hover * 0.1), p.danger),
+        let quiet = mix(p.key_op, p.glow, self.pill_hover * 0.1);
+        let (text, fill, ink) = match (&self.phase, &self.news) {
+            (Phase::Ready, Some(n)) => (format!("Installer {}", n.version), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
+            (Phase::Downloading(n), _) => (format!("{n} %"), p.key_op, p.op_ink),
+            (Phase::Installing, _) => ("Installation…".into(), p.key_op, p.op_ink),
+            (Phase::Failed, _) => ("Réessayer".into(), quiet, p.danger),
+            _ => return,
         };
         c.rrect(x, y, w, h, h / 2.0, fill, self.pill);
-        c.text_center(&text, x + w / 2.0, y + 18.7, 13.5, Medium, ink, self.pill);
+        if let Phase::Downloading(n) = self.phase {
+            c.clip(x, y, w * n as f32 / 100.0, h);
+            c.rrect(x, y, w, h, h / 2.0, p.accent, self.pill * 0.35);
+            c.unclip();
+        }
+        c.text_center(&text, x + w / 2.0, y + 18.2, 12.0, Medium, ink, self.pill);
     }
 
     /// Arrivée d'une ligne du panneau : opacité et décalage vers le bas.
@@ -711,32 +1149,64 @@ impl Ui {
     }
 
     fn draw_panel(&self, c: &mut Canvas, p: &Palette) {
-        let dy = (1.0 - self.panel) * (H - PANEL_Y);
-        let y = PANEL_Y + dy;
-        c.rrect(0.0, y, W, H - PANEL_Y + 30.0, 18.0, p.panel, 1.0);
-        if self.kind == Panel::Themes {
-            c.text("Thèmes", PAD + 8.0, y + 30.0, 16.0, Medium, p.text, 1.0);
-            self.draw_themes(c, dy);
-            return;
+        let top = self.top();
+        let dy = (1.0 - self.panel) * (H - top);
+        let y = top + dy;
+        c.rrect(0.0, y, W, H - top + 30.0, 18.0, p.panel, 1.0);
+        let title = match self.kind {
+            Panel::History => "Historique",
+            Panel::Themes => "Thèmes",
+            Panel::Settings => "Paramètres",
+        };
+        let mut x = PAD + 8.0;
+        if let Some([rx, ry, rw, rh]) = self.return_rect() {
+            let over = self.hover == Some(Act::Return);
+            c.rrect(rx, ry + dy, rw, rh, 9.0, p.text, if over { 0.1 } else { 0.0 });
+            let (cx, cy) = (rx + rw / 2.0, ry + dy + rh / 2.0);
+            c.polyline(&[(cx + 1.0, cy - 5.0), (cx - 4.0, cy), (cx + 1.0, cy + 5.0)], 1.8, p.text, 1.0);
+            c.line((cx - 4.0, cy), (cx + 6.0, cy), 1.8, p.text, 1.0);
+            x = rx + rw + 6.0;
         }
-        c.text("Historique", PAD + 8.0, y + 30.0, 16.0, Medium, p.text, 1.0);
+        c.text(title, x, y + 30.0, 16.0, Medium, p.text, 1.0);
+
+        if self.kind == Panel::History && !self.history.is_empty() {
+            let [fx, fy, fw, fh] = Self::forget_rect();
+            if self.hover == Some(Act::ForgetAll) {
+                c.rrect(fx, fy + dy, fw, fh, 9.0, p.danger, 0.14);
+            }
+            c.text_center("Effacer", fx + fw / 2.0, fy + dy + 21.0, 14.0, Medium, p.danger, 1.0);
+        }
+
+        c.clip(0.0, self.list_y() + dy, W, self.list_h());
+        match self.kind {
+            Panel::History => self.draw_history(c, p, dy),
+            Panel::Themes => self.draw_themes(c, p, dy),
+            Panel::Settings => self.draw_settings(c, p, dy),
+        }
+        c.opacity = 1.0;
+        c.unclip();
+        if self.max_scroll() > 0.0 {
+            let (view, total) = (self.list_h(), self.content_h());
+            let bar = view * view / total;
+            let by = self.list_y() + dy + self.scroll / self.max_scroll() * (view - bar);
+            c.rrect(W - 7.0, by, 3.0, bar, 1.5, p.dim, 0.5);
+        }
+    }
+
+    fn draw_history(&self, c: &mut Canvas, p: &Palette, dy: f32) {
         if self.history.is_empty() {
             let (a, d) = self.arrive(0);
-            c.text_center("Tes calculs arrivent ici", W / 2.0, y + 190.0 + d, 16.0, Regular, p.dim, a);
+            c.text_center("Tes calculs arrivent ici", W / 2.0, PANEL_Y + dy + 190.0 + d, 16.0, Regular, p.dim, a);
             return;
         }
-        let [fx, fy, fw, fh] = Self::forget_rect();
-        if self.hover == Some(Act::ForgetAll) {
-            c.rrect(fx, fy + dy, fw, fh, 9.0, p.danger, 0.14);
-        }
-        c.text_center("Effacer", fx + fw / 2.0, fy + dy + 21.0, 14.0, Medium, p.danger, 1.0);
-
-        c.clip(8.0, LIST_Y + dy, W - 16.0, self.list_h());
         let first = (self.scroll / ITEM_H) as usize;
         for (i, (text, v)) in self.history.iter().enumerate().skip(first).take(7) {
             let (a, d) = self.arrive(i - first);
             c.opacity = a;
-            let iy = LIST_Y + dy + i as f32 * ITEM_H - self.scroll + d;
+            let iy = self.list_y() + dy + i as f32 * ITEM_H - self.scroll + d;
+            if !c.touches([0.0, iy, W, ITEM_H]) {
+                continue;
+            }
             if self.item_hover == Some(i) {
                 c.rrect(8.0, iy + 1.0, W - 16.0, ITEM_H - 2.0, 11.0, p.key_op, 0.6);
             }
@@ -746,32 +1216,47 @@ impl Ui {
             let vs = 24.0 * (room / c.measure(&val, 24.0, Regular)).min(1.0);
             c.text_right(&val, rx, iy + 49.0, vs, Regular, p.text, 1.0);
         }
-        c.opacity = 1.0;
-        c.unclip();
-        if self.max_scroll() > 0.0 {
-            let (view, total) = (self.list_h(), self.history.len() as f32 * ITEM_H);
-            let bar = view * view / total;
-            let by = LIST_Y + dy + self.scroll / self.max_scroll() * (view - bar);
-            c.rrect(W - 7.0, by, 3.0, bar, 1.5, p.dim, 0.5);
-        }
+    }
+
+    /// Interrupteur : gris à l'arrêt, couleur d'accent en marche.
+    fn draw_switch(c: &mut Canvas, p: &Palette, right: f32, cy: f32, t: f32) {
+        let (w, h) = (38.0, 22.0);
+        let x = right - w;
+        c.rrect(x, cy - h / 2.0, w, h, h / 2.0, mix(mix(p.panel, p.dim, 0.55), p.accent, t), 1.0);
+        c.rrect(x + 3.0 + t * (w - h), cy - 8.0, 16.0, 16.0, 8.0, mix(p.panel, p.accent_ink, t), 1.0);
     }
 
     /// Chaque carte montre son thème avec ses vraies couleurs.
-    fn draw_themes(&self, c: &mut Canvas, dy: f32) {
+    fn draw_themes(&self, c: &mut Canvas, p: &Palette, dy: f32) {
+        let (a, d) = self.arrive(0);
+        let [x, y, w, h] = self.placed(Self::FOLLOW);
+        let y = y + dy + d;
+        c.opacity = a;
+        c.rrect(x, y, w, h, 14.0, mix(p.key, p.glow, self.follow_hover * 0.09), 1.0);
+        c.text("Suivre Windows", x + 13.0, y + 21.0, 14.5, Medium, p.text, 1.0);
+        let pair = format!("{} la nuit, {} le jour", NAMES[self.prefs.dark], NAMES[self.prefs.light]);
+        c.text(&pair, x + 13.0, y + 38.0, 11.5, Regular, p.dim, 1.0);
+        Self::draw_switch(c, p, x + w - 12.0, y + h / 2.0, self.follow_t);
+
         for (i, (t, name)) in THEMES.iter().zip(NAMES).enumerate() {
-            let (a, d) = self.arrive(i / 2 + i % 2);
-            let up = self.card_hover[i] * 2.0;
-            let [x, y, w, h] = Self::card(i);
-            let y = y + dy + d - up;
+            let [x, y, w, h] = self.placed(Self::card(i));
+            if !c.touches([x - 4.0, y + dy - 6.0, w + 8.0, h + 28.0]) {
+                continue;
+            }
+            let (a, d) = self.arrive((i / 2 + i % 2 + 1).min(6));
+            let y = y + dy + d - self.card_hover[i] * 2.0;
             c.opacity = a;
             let ring = self.chosen[i] * 2.5;
             if ring > 0.05 {
-                c.rrect(x - ring, y - ring, w + 2.0 * ring, h + 2.0 * ring, 14.0 + ring, self.palette().accent, 1.0);
+                c.rrect(x - ring, y - ring, w + 2.0 * ring, h + 2.0 * ring, 14.0 + ring, p.accent, 1.0);
             }
+            // Un liseré sépare la carte d'un panneau de la même couleur.
+            c.rrect(x - 0.8, y - 0.8, w + 1.6, h + 1.6, 14.8, t.border, 0.55);
             c.rrect(x, y, w, h, 14.0, mix(t.bg_top, t.bg_bottom, 0.35), 1.0);
-            c.text(name, x + 13.0, y + 26.0, 14.5, Medium, t.text, 1.0);
+            c.text(name, x + 13.0, y + 26.0, 14.0, Medium, t.text, 1.0);
             for (n, color) in [t.key, t.key_op, t.accent].into_iter().enumerate() {
                 let kx = x + 13.0 + n as f32 * 26.0;
+                c.rrect(kx - 0.7, y + 37.3, 22.4, 22.4, 7.7, t.border, 0.45);
                 c.rrect(kx, y + 38.0, 21.0, 21.0, 7.0, color, 1.0);
             }
             // Coche du thème choisi.
@@ -782,7 +1267,6 @@ impl Ui {
                 c.polyline(&[(cx - 4.0 * k, cy + 0.2), (cx - 1.0 * k, cy + 3.0 * k), (cx + 4.2 * k, cy - 3.0 * k)], 1.9 * k, t.accent_ink, 1.0);
             }
         }
-        c.opacity = 1.0;
     }
 }
 
@@ -900,52 +1384,4 @@ fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::canvas::Fonts;
-
-    /// Clics et images au hasard : rien ne plante et les animations finissent toujours.
-    #[test]
-    fn robustesse() {
-        let fonts = Fonts::load();
-        let (w, h) = ((W * 0.5) as i32, (H * 0.5) as i32);
-        let mut buf = vec![0; (w * h) as usize];
-        let mut ui = Ui::new();
-        let mut seed = 7u64;
-        for i in 0..4000 {
-            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let (x, y) = ((seed >> 40) as f32 % W, (seed >> 20 & 0xffff) as f32 % H);
-            ui.pointer_move(x, y);
-            ui.pointer_down(x, y);
-            ui.tick(0.016);
-            ui.pointer_up(x, y);
-            if i % 5 == 0 {
-                ui.wheel((seed % 5) as f32 - 2.0);
-                ui.draw(&mut Canvas::new(&mut buf, w, h, 0.5, &fonts));
-            }
-        }
-        ui.pointer_leave();
-        let mut n = 0;
-        loop {
-            ui.draw(&mut Canvas::new(&mut buf, w, h, 0.5, &fonts));
-            if !ui.tick(0.016) {
-                break;
-            }
-            n += 1;
-            assert!(n < 300, "une animation ne s'arrête pas");
-        }
-    }
-
-    #[test]
-    fn choix_du_theme() {
-        let mut ui = Ui::new();
-        ui.act(Act::Themes);
-        let [x, y, ..] = Ui::card(6);
-        ui.pointer_down(x + 20.0, y + 20.0);
-        assert_eq!(ui.pointer_up(x + 20.0, y + 20.0), Effect::Theme(6));
-        while ui.tick(0.016) {}
-        assert_eq!(ui.palette(), THEMES[6]);
-        ui.set_theme(99);
-        assert_eq!(ui.palette(), THEMES[0]);
-    }
-}
+mod tests;

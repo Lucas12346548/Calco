@@ -23,6 +23,28 @@ impl Fonts {
     fn get(&self, w: Weight) -> &FontRef<'static> {
         if w == Weight::Regular { &self.regular } else { &self.medium }
     }
+
+    /// Largeur du texte en unités logiques.
+    pub fn measure(&self, t: &str, size: f32, w: Weight) -> f32 {
+        let f = self.get(w);
+        let sf = f.as_scaled(scale_for(f, size));
+        t.chars().map(|c| special(c).map_or_else(|| sf.h_advance(f.glyph_id(c)), |e| e * size)).sum()
+    }
+
+    /// Coupe un texte en lignes, entre deux mots.
+    pub fn wrap(&self, t: &str, size: f32, w: Weight, room: f32) -> Vec<String> {
+        let mut out = vec![String::new()];
+        for word in t.split_whitespace() {
+            let line = out.last_mut().expect("jamais vide");
+            let next = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+            if line.is_empty() || self.measure(&next, size, w) <= room {
+                *line = next;
+            } else {
+                out.push(word.into());
+            }
+        }
+        out
+    }
 }
 
 /// Largeur en cadratins des caractères absents de la police.
@@ -57,6 +79,8 @@ pub struct Canvas<'a> {
     pub s: f32,
     /// Zone de dessin permise en pixels réels : x0, y0, x1, y1.
     clip: [i32; 4],
+    /// Zone à redessiner. Rien n'est écrit en dehors.
+    region: [i32; 4],
     /// Opacité appliquée à tout ce qui est dessiné.
     pub opacity: f32,
     pub fonts: &'a Fonts,
@@ -65,20 +89,40 @@ pub struct Canvas<'a> {
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32, s: f32, fonts: &'a Fonts) -> Self {
         assert!(buf.len() >= (w * h) as usize);
-        Self { buf, w, h, s, clip: [0, 0, w, h], opacity: 1.0, fonts }
+        Self { buf, w, h, s, clip: [0, 0, w, h], region: [0, 0, w, h], opacity: 1.0, fonts }
     }
 
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let s = self.s;
+        let r = self.region;
         self.clip = [
-            ((x * s).round() as i32).max(0),
-            ((y * s).round() as i32).max(0),
-            (((x + w) * s).round() as i32).min(self.w),
-            (((y + h) * s).round() as i32).min(self.h),
+            ((x * s).round() as i32).max(r[0]),
+            ((y * s).round() as i32).max(r[1]),
+            (((x + w) * s).round() as i32).min(r[2]),
+            (((y + h) * s).round() as i32).min(r[3]),
         ];
     }
+
+    /// Limite le dessin à une zone en unités logiques, arrondie au pixel vers l'extérieur.
+    pub fn set_region(&mut self, r: [f32; 4]) {
+        self.region = Self::pixels(r, self.s, self.w, self.h);
+        self.clip = self.region;
+    }
+    pub fn pixels(r: [f32; 4], s: f32, w: i32, h: i32) -> [i32; 4] {
+        [
+            ((r[0] * s).floor() as i32).clamp(0, w),
+            ((r[1] * s).floor() as i32).clamp(0, h),
+            (((r[0] + r[2]) * s).ceil() as i32).clamp(0, w),
+            (((r[1] + r[3]) * s).ceil() as i32).clamp(0, h),
+        ]
+    }
+    /// Vrai si ce rectangle touche la zone à redessiner.
+    pub fn touches(&self, r: [f32; 4]) -> bool {
+        let (s, z) = (self.s, self.region);
+        (r[0] + r[2]) * s >= z[0] as f32 && r[0] * s <= z[2] as f32 && (r[1] + r[3]) * s >= z[1] as f32 && r[1] * s <= z[3] as f32
+    }
     pub fn unclip(&mut self) {
-        self.clip = [0, 0, self.w, self.h];
+        self.clip = self.region;
     }
 
     #[inline]
@@ -166,9 +210,7 @@ impl<'a> Canvas<'a> {
 
     /// Largeur du texte en unités logiques.
     pub fn measure(&self, t: &str, size: f32, w: Weight) -> f32 {
-        let f = self.fonts.get(w);
-        let sf = f.as_scaled(scale_for(f, size));
-        t.chars().map(|c| special(c).map_or_else(|| sf.h_advance(f.glyph_id(c)), |e| e * size)).sum()
+        self.fonts.measure(t, size, w)
     }
 
     /// Dessine à partir de la gauche, `y` étant la ligne de base.
@@ -179,6 +221,10 @@ impl<'a> Canvas<'a> {
         let fonts = self.fonts;
         let f = fonts.get(w);
         let s = self.s;
+        // Ligne entièrement hors de la zone : aucun contour à calculer.
+        if (y + size * 0.4) * s < self.clip[1] as f32 || (y - size * 1.1) * s > self.clip[3] as f32 {
+            return;
+        }
         let scale = scale_for(f, size * s);
         let sf = f.as_scaled(scale);
         let mut pen = x * s;
@@ -228,12 +274,13 @@ impl<'a> Canvas<'a> {
 
     /// Fond : dégradé vertical tramé pour éviter les bandes.
     pub fn backdrop(&mut self, top: u32, bottom: u32) {
-        for y in 0..self.h {
+        let [x0, y0, x1, y1] = self.region;
+        for y in y0..y1 {
             let t = y as f32 / self.h as f32;
             let row = &mut self.buf[(y * self.w) as usize..][..self.w as usize];
             let ch = |s: u32| (top >> s & 255) as f32 + ((bottom >> s & 255) as f32 - (top >> s & 255) as f32) * t;
             let (r, g, b) = (ch(16), ch(8), ch(0));
-            for (x, p) in row.iter_mut().enumerate() {
+            for (x, p) in row.iter_mut().enumerate().take(x1 as usize).skip(x0 as usize) {
                 const BAYER: [f32; 16] = [0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.];
                 let d = (BAYER[(y as usize & 3) * 4 + (x & 3)] + 0.5) / 16.0;
                 *p = 0xff00_0000 | ((r + d) as u32) << 16 | ((g + d) as u32) << 8 | (b + d) as u32;
@@ -245,14 +292,18 @@ impl<'a> Canvas<'a> {
     pub fn finish(&mut self, radius: f32, border: u32, alpha: f32) {
         let (w, h, r) = (self.w as f32, self.h as f32, radius * self.s);
         let bw = self.s.max(1.0);
-        for y in 0..self.h {
+        let [x0, y0, x1, y1] = self.region;
+        for y in y0..y1 {
             let edge_row = (y as f32) < r || (y as f32) >= h - r;
-            let mut x = 0;
-            while x < self.w {
+            let mut x = x0;
+            while x < x1 {
                 if (x as f32) > r && (x as f32) < w - r && (y as f32) > bw + 1.0 && (y as f32) < h - bw - 2.0 || !edge_row && x as f32 > bw + 1.0 && (x as f32) < w - bw - 2.0 {
                     x = (w - if edge_row { r } else { bw + 2.0 }) as i32;
                     if (x as f32) < w - if edge_row { r } else { bw + 2.0 } {
                         x += 1;
+                    }
+                    if x >= x1 {
+                        break;
                     }
                 }
                 let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);

@@ -79,6 +79,7 @@ impl Ui {
             Phase::Idle | Phase::Checking => ("", p.dim),
             Phase::UpToDate => ("Calco est à jour", p.op_ink),
             Phase::Offline => ("Pas de connexion. Réessaie plus tard.", p.danger),
+            Phase::Unreachable => ("GitHub ne répond pas. Réessaie plus tard.", p.danger),
             Phase::Ready => ("Une nouvelle version est prête", p.op_ink),
             Phase::Downloading(_) => ("Téléchargement en cours", p.dim),
             Phase::Installing => ("Calco va se fermer puis se rouvrir", p.dim),
