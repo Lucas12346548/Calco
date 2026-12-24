@@ -34,6 +34,8 @@ UninstallDisplayName=Calco
 WizardStyle=modern
 WizardImageFile=bandeau.bmp
 WizardSmallImageFile=logo.bmp
+; Calco se ferme par le code plus bas, sans le gestionnaire de redémarrage de Windows.
+CloseApplications=no
 Compression=zip
 SolidCompression=no
 
@@ -103,10 +105,31 @@ begin
   Sleep(400);
 end;
 
+{ Un programme qui vient de se fermer garde son fichier un court instant. }
+function Liberer(Nom: String): Boolean;
+var
+  Fichier: String;
+  Essais: Integer;
+begin
+  Fichier := ExpandConstant('{app}\') + Nom;
+  Result := not FileExists(Fichier);
+  for Essais := 1 to 40 do
+  begin
+    if Result then
+      Break;
+    Result := DeleteFile(Fichier);
+    if not Result then
+      Sleep(250);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   FermerCalco;
-  Result := '';
+  if Liberer('Calco.exe') and Liberer('Calco-maj.exe') then
+    Result := ''
+  else
+    Result := 'Calco est encore ouvert. Ferme-le, puis recommence.';
 end;
 
 function InitializeUninstall: Boolean;
