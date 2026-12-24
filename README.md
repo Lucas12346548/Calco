@@ -116,7 +116,9 @@ Sur un écran réglé à 200 %, l'image de la fenêtre est quatre fois plus gran
 
 <a href="https://github.com/Lucas12346548/Calco/deployments/VirusTotal"><img src="https://raw.githubusercontent.com/Lucas12346548/Calco/virustotal/carte.svg" width="760" alt="Résultat de l'analyse VirusTotal de la dernière version"></a>
 
-Chaque nouvelle version passe chez [VirusTotal](https://www.virustotal.com), qui la teste avec environ 70 antivirus. Le résultat s'affiche ici tout seul, bon ou mauvais. Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
+Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
+
+À partir de la 1.1.1, chaque version passe chez [VirusTotal](https://www.virustotal.com) avant sa publication. Une seule détection, sur environ 70 antivirus, et la version ne sort pas. La 1.1.0 est sortie avant cette règle.
 
 Des antivirus peuvent signaler Calco, car il est récent et pas signé. Ouvre le rapport pour voir lesquels et sous quel nom. Un nom qui contient `!ml`, `Evo-gen` ou `ml.score` vient d'une détection automatique, sans virus connu reconnu. Si tu as un doute, ne lance pas le fichier : le code est public, tu peux le lire et le compiler.
 
@@ -139,21 +141,13 @@ C'est l'écriture des très grands ou très petits nombres. `1,5E20` veut dire 1
 
 ## Compiler
 
-Sous Windows, installe [Rust](https://rustup.rs) et Visual Studio Build Tools avec "Développement Desktop en C++", puis :
+Sous Windows, installe [Rust](https://rustup.rs), Visual Studio Build Tools avec "Développement Desktop en C++" et [Inno Setup 6](https://jrsoftware.org/isinfo.php), puis :
 
 ```powershell
-cargo build --release
+./compiler.ps1
 ```
 
-Sous Linux (Ubuntu), avec l'installateur :
-
-```sh
-sudo apt install mingw-w64 nsis
-rustup target add x86_64-pc-windows-gnu
-./build-linux.sh
-```
-
-Les fichiers arrivent dans `dist`. Les tests se lancent avec `cargo test --lib`.
+Les fichiers arrivent dans `dist`. Pour le programme seul, `cargo build --release` suffit. Les tests se lancent avec `cargo test --lib`.
 
 ## Publier une version
 
@@ -161,7 +155,7 @@ Les fichiers arrivent dans `dist`. Les tests se lancent avec `cargo test --lib`.
 2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
 3. Envoie les changements sur la branche `main`.
 
-GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version, la fait analyser par VirusTotal, puis l'annonce sur Discord. Une version déjà publiée n'est pas remplacée.
+GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, puis envoie les fichiers à VirusTotal. Avec 0 détection, la version est publiée et annoncée sur Discord. Sinon, rien ne sort. Après la correction d'une erreur par un antivirus, relance l'étape avec "Re-run failed jobs" : les mêmes fichiers sont analysés à nouveau. Une version déjà publiée n'est pas remplacée.
 
 L'analyse utilise le secret `VT_API_KEY`. L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dépôt.
 
@@ -170,7 +164,7 @@ L'analyse utilise le secret `VT_API_KEY`. L'annonce utilise le secret `DISCORD_W
 | Dossier | Contenu |
 | --- | --- |
 | `src` | la calculatrice et son programme de mise à jour |
-| `installer` | l'installateur NSIS |
+| `installer` | l'installateur Inno Setup |
 | `assets` | l'icône, la police et le manifeste |
 | `images` | la bannière, le logo et les captures de cette page |
 | `essais` | l'essai complet lancé sur Windows |
