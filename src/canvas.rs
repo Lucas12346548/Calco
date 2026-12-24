@@ -57,13 +57,15 @@ pub struct Canvas<'a> {
     pub s: f32,
     /// Zone de dessin permise en pixels réels : x0, y0, x1, y1.
     clip: [i32; 4],
+    /// Opacité appliquée à tout ce qui est dessiné.
+    pub opacity: f32,
     pub fonts: &'a Fonts,
 }
 
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32, s: f32, fonts: &'a Fonts) -> Self {
         assert!(buf.len() >= (w * h) as usize);
-        Self { buf, w, h, s, clip: [0, 0, w, h], fonts }
+        Self { buf, w, h, s, clip: [0, 0, w, h], opacity: 1.0, fonts }
     }
 
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
@@ -83,7 +85,7 @@ impl<'a> Canvas<'a> {
     fn blend(&mut self, x: i32, y: i32, color: u32, a: f32) {
         let i = (y * self.w + x) as usize;
         let d = self.buf[i];
-        let a = (a * 256.0) as u32;
+        let a = (a * self.opacity * 256.0) as u32;
         if a >= 255 {
             self.buf[i] = 0xff00_0000 | color;
             return;
@@ -118,6 +120,20 @@ impl<'a> Canvas<'a> {
         self.sdf([cx - hw, cy - hh, cx + hw, cy + hh], color, alpha, |px, py| {
             let (dx, dy) = ((px - cx).abs() - hw + r, (py - cy).abs() - hh + r);
             if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() - r } else { dx.max(dy) - r }
+        });
+    }
+
+    /// Onde ronde qui grandit dans une touche sans déborder de ses coins.
+    #[allow(clippy::too_many_arguments)]
+    pub fn ripple(&mut self, r: [f32; 4], corner: f32, at: (f32, f32), radius: f32, color: u32, alpha: f32) {
+        let s = self.s;
+        let (hw, hh, k) = (r[2] * s / 2.0, r[3] * s / 2.0, corner * s);
+        let (cx, cy, ox, oy, rad) = (r[0] * s + hw, r[1] * s + hh, at.0 * s, at.1 * s, radius * s);
+        let bb = [(cx - hw).max(ox - rad), (cy - hh).max(oy - rad), (cx + hw).min(ox + rad), (cy + hh).min(oy + rad)];
+        self.sdf(bb, color, alpha, |px, py| {
+            let (dx, dy) = ((px - cx).abs() - hw + k, (py - cy).abs() - hh + k);
+            let key = if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() - k } else { dx.max(dy) - k };
+            key.max(((px - ox).powi(2) + (py - oy).powi(2)).sqrt() - rad)
         });
     }
 

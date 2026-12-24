@@ -216,6 +216,7 @@ mod win {
             SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut anim).cast(), 0);
             ui.motion = anim != 0;
             // La version sans installation n'a pas Calco-maj.exe : elle ne cherche rien.
+            ui.set_theme(reg_get("Theme") as usize);
             let updates = updater().is_some();
             if updates {
                 show_known(&mut ui);
@@ -246,9 +247,9 @@ mod win {
             SetTimer(hwnd, IDLE, 1500, None);
             if updates {
                 SetTimer(hwnd, SEARCH, 2500, None);
-                // Fait apparaître le bouton si une version est déjà connue.
-                with(|a| a.wake(hwnd));
             }
+            // Lance l'animation d'ouverture.
+            with(|a| a.wake(hwnd));
 
             let mut m: MSG = zeroed();
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -361,6 +362,7 @@ mod win {
                         set_clipboard(hwnd, &t);
                     }
                 }
+                Effect::Theme(i) => reg_set("Theme", i as u32),
                 Effect::Update => {
                     with(|a| {
                         start(a, hwnd, true);
@@ -529,6 +531,7 @@ mod win {
                                 Effect::None
                             });
                         }
+                        't' | 'T' => act(hwnd, |u| u.act(Act::Themes)),
                         'h' | 'H' => act(hwnd, |u| u.act(Act::History)),
                         c => {
                             if let Some(k) = map_char(c) {
