@@ -24,9 +24,18 @@ function Code($argument) {
     $p.ExitCode
 }
 
+# Une ancienne version déjà installée, avec l'ancien installateur : elle doit être remplacée proprement.
+$ancien = Join-Path $env:TEMP 'Calco-1.1.0.exe'
+Invoke-WebRequest 'https://github.com/Lucas12346548/Calco/releases/download/v1.1.0/Calco-1.1.0-Installateur.exe' -OutFile $ancien
+Start-Process $ancien -ArgumentList '/S' -Wait
+if (-not (Test-Path (Join-Path $dossier 'Desinstaller.exe'))) { throw "la 1.1.0 ne s'est pas installée" }
+
 # Installation
 $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait
 if ($p.ExitCode -ne 0 -or -not (Test-Path $exe) -or -not (Test-Path $maj)) { throw "installation : code $($p.ExitCode)" }
+$cles = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
+if ((Test-Path "$dossier\Desinstaller.exe") -or (Test-Path "$cles\Calco") -or -not (Test-Path "$cles\Calco_is1")) { throw "l'ancienne version a laissé des restes" }
+Write-Host 'Remplacement de la 1.1.0 : bon.'
 
 # RAM : la mémoire privée est le chiffre du Gestionnaire des tâches.
 # La recherche de mise à jour est coupée pour ne mesurer que Calco.
