@@ -39,7 +39,7 @@ function Processeur($quand, $p, $action) {
 [void][Mes]::SetCursorPos(5, 5)
 $p = Start-Process $Exe -PassThru; $null = $p.Handle
 $h = [IntPtr]::Zero; $s = [Diagnostics.Stopwatch]::StartNew()
-while ($s.Elapsed.TotalSeconds -lt 20) { $h = [Mes]::FindWindow('CalcoWindow', $null); if ($h -ne [IntPtr]::Zero -and [Mes]::IsWindowVisible($h)) { break }; Start-Sleep -Milliseconds 5 }
+while ($s.Elapsed.TotalSeconds -lt 20) { $h = [Mes]::FindWindow('CalcoWindow', [NullString]::Value); if ($h -ne [IntPtr]::Zero -and [Mes]::IsWindowVisible($h)) { break }; Start-Sleep -Milliseconds 5 }
 if ($h -eq [IntPtr]::Zero) { throw 'fenêtre introuvable' }
 [void][Mes]::SetForegroundWindow($h)
 Start-Sleep 6
