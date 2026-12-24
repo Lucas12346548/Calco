@@ -4,9 +4,8 @@
 1. Huit thèmes : Pétrole, Nuit, Cerise, Maquis, Charbon, Sable, Givre et Lilas. Le bouton est en haut à gauche, ou touche T. Calco garde ton choix.
 2. Nouvelles animations : ouverture du clavier, onde sur la touche cliquée, chiffres qui glissent, vague après le signe égal, secousse en cas d'erreur.
 3. Les animations suivent le réglage de Windows : si tu les coupes dans Windows, Calco les coupe aussi.
-4. Chaque version passe chez VirusTotal avant sa publication. Un virus reconnu bloque la version. Les alertes d'IA sont affichées.
-5. Calco est compilé avec les outils de Microsoft, avec une fiche d'identité complète dans chaque programme.
-6. Nouvel installateur, toujours sans droits administrateur.
+4. Calco est compilé avec les outils de Microsoft, avec une fiche d'identité complète dans chaque programme.
+5. Nouvel installateur, toujours sans droits administrateur.
 
 ## Version 1.1.0
 1. Première version publique : une calculatrice Windows légère, sans Electron ni WebView.
