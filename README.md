@@ -7,13 +7,14 @@
 <p align="center">
 <a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/github/v/release/Lucas12346548/Calco?label=version&color=ff9150" alt="Dernière version"></a>
 <a href="https://github.com/Lucas12346548/Calco/releases"><img src="https://img.shields.io/github/downloads/Lucas12346548/Calco/total?label=t%C3%A9l%C3%A9chargements&color=ff9150" alt="Nombre de téléchargements"></a>
+<a href="#sécurité"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FLucas12346548%2FCalco%2Fvirustotal%2Fbadge.json" alt="Résultat VirusTotal"></a>
 <img src="https://img.shields.io/badge/Windows-10%20et%2011%2C%2064%20bits-ff9150" alt="Windows 10 et 11, 64 bits">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-ff9150" alt="Licence MIT"></a>
 </p>
 
 <p align="center"><a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-ff9150?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
+<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#sécurité">Sécurité</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
 
 <p align="center"><img src="images/demo.gif" width="340" alt="Calco calcule un prix, enlève 10 % et ouvre l'historique"></p>
 
@@ -111,6 +112,14 @@ Avant chaque publication, GitHub installe Calco sur un vrai Windows, lance 40 ca
 
 Sur un écran réglé à 200 %, l'image de la fenêtre est quatre fois plus grande et prend environ 2 Mo de plus.
 
+## Sécurité
+
+<a href="https://github.com/Lucas12346548/Calco/deployments/VirusTotal"><img src="https://raw.githubusercontent.com/Lucas12346548/Calco/virustotal/carte.svg" width="760" alt="Résultat de l'analyse VirusTotal de la dernière version"></a>
+
+Chaque nouvelle version passe chez [VirusTotal](https://www.virustotal.com), qui la teste avec environ 70 antivirus. Le résultat s'affiche ici tout seul, bon ou mauvais. Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
+
+Calco n'est pas signé. Un antivirus peu connu peut donc le signaler par erreur. Le code est public : tu peux le lire et le compiler.
+
 ## Vie privée
 
 1. Tes calculs restent sur ton PC et ne sont jamais enregistrés dans un fichier.
@@ -152,9 +161,9 @@ Les fichiers arrivent dans `dist`. Les tests se lancent avec `cargo test --lib`.
 2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
 3. Envoie les changements sur la branche `main`.
 
-GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version puis l'annonce sur Discord. Une version déjà publiée n'est pas remplacée.
+GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version, la fait analyser par VirusTotal, puis l'annonce sur Discord. Une version déjà publiée n'est pas remplacée.
 
-L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dépôt.
+L'analyse utilise le secret `VT_API_KEY`. L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dépôt.
 
 ## Dossiers du dépôt
 

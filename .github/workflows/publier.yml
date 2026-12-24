@@ -67,6 +67,9 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    outputs:
+      # Vide si la version était déjà publiée.
+      nouvelle: ${{ steps.publier.outputs.nouvelle }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -74,6 +77,7 @@ jobs:
           name: calco
           path: dist
       - name: Publier si la version est nouvelle
+        id: publier
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -92,3 +96,16 @@ jobs:
             "dist/Calco-$version-Installateur.exe" \
             "dist/Calco-$version-sans-installation.exe" \
             "dist/calco-update.txt#Fiche de la mise à jour automatique"
+          echo "nouvelle=v$version" >> "$GITHUB_OUTPUT"
+
+  # L'annonce Discord attend la fin de l'analyse pour montrer son résultat.
+  virustotal:
+    needs: publier
+    if: needs.publier.outputs.nouvelle != ''
+    permissions:
+      contents: write
+    uses: ./.github/workflows/virustotal.yml
+    with:
+      tag: ${{ needs.publier.outputs.nouvelle }}
+    secrets:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
