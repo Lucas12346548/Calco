@@ -141,7 +141,7 @@ mod win {
         if sha256(&again)? != s.sha256 {
             return None;
         }
-        std::process::Command::new(&file).args(["/S", "/RELANCER"]).current_dir(&folder).spawn().ok()?;
+        std::process::Command::new(&file).args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/RELANCER"]).current_dir(&folder).spawn().ok()?;
         Some(())
     }
 }

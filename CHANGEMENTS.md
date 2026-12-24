@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.1.1
+1. Chaque version passe chez VirusTotal avant sa publication. Une seule détection bloque la version.
+2. Calco est compilé avec les outils de Microsoft, avec une fiche d'identité complète dans chaque programme.
+3. Nouvel installateur, toujours sans droits administrateur.
+
 ## Version 1.1.0
 1. Première version publique : une calculatrice Windows légère, sans Electron ni WebView.
 2. Le résultat s'affiche pendant que tu tapes.

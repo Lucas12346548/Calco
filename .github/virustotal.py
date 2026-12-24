@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Envoie les programmes d'une version à VirusTotal, attend les résultats, puis écrit le badge, la carte et les notes.
 
-Usage : virustotal.py VERSION DOSSIER_SORTIE fichier.exe [fichier.exe ...]
+Usage : virustotal.py [--zero] VERSION DOSSIER_SORTIE fichier.exe [fichier.exe ...]
+Avec --zero, une seule détection suffit pour échouer.
 La clé vient de la variable VT_API_KEY (secret du dépôt GitHub). Elle n'est jamais affichée.
 """
 import datetime
@@ -78,7 +79,7 @@ def carte(version, resultats, date):
     tour = 2 * 3.14159265 * 38
     plein = tour * (r["total"] - r["n"]) / max(r["total"], 1)
     signe = '<path d="M50 74l12 12 22-24"/>' if r["n"] == 0 else '<path d="M67 56v20"/><path d="M67 88v.5"/>'
-    autres = "   ".join(f"{x['nom_court']} : {x['n']} / {x['total']}" for x in resultats)
+    autres = "   ".join(f"{x['nom_court']} : {x['n']} / {x['total']}" for x in resultats[:2])
     return f"""<svg xmlns="http://www.w3.org/2000/svg" width="760" height="150" viewBox="0 0 760 150" role="img" aria-label="VirusTotal, Calco {version} : {phrase(r['n'], r['total'])}">
 <defs><linearGradient id="f" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d5558"/><stop offset="1" stop-color="#0b272b"/></linearGradient></defs>
 <rect x="1" y="1" width="758" height="148" rx="20" fill="url(#f)" stroke="#4d8586" stroke-opacity=".6"/>
@@ -96,13 +97,14 @@ def carte(version, resultats, date):
 
 
 def main():
-    version, sortie, *noms = sys.argv[1:]
+    args = [a for a in sys.argv[1:] if a != "--zero"]
+    version, sortie, *noms = args
     sortie = pathlib.Path(sortie)
     sortie.mkdir(parents=True, exist_ok=True)
-    fichiers = sorted(map(pathlib.Path, noms), key=lambda f: "Installateur" not in f.name)
+    fichiers = sorted(map(pathlib.Path, noms), key=lambda f: ("Installateur" not in f.name, "sans-installation" not in f.name))
     # Tous les envois d'abord : VirusTotal travaille en parallèle.
     envois = [(f, envoyer(f)) for f in fichiers]
-    resultats = []
+    resultats, detail = [], []
     for f, identifiant in envois:
         print(f"Analyse de {f.name}")
         a = attendre(identifiant)
@@ -114,10 +116,11 @@ def main():
         for moteur, d in sorted(a.get("results", {}).items()):
             if d.get("category") in ("malicious", "suspicious"):
                 print(f"  {moteur} : {d.get('result')}")
+                detail.append(f"| {f.name} | {moteur} | {d.get('result')} |")
         sha = hashlib.sha256(f.read_bytes()).hexdigest()
         resultats.append({
             "fichier": f.name, "n": n, "total": total,
-            "nom_court": "Installateur" if "Installateur" in f.name else "Sans installation",
+            "nom_court": "Installateur" if "Installateur" in f.name else "Mise à jour" if "maj" in f.name else "Sans installation",
             "url": f"https://www.virustotal.com/gui/file/{sha}",
         })
         print(f"  {phrase(n, total)}")
@@ -137,6 +140,13 @@ def main():
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as g:
             g.write(f"url={r['url']}\n")
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as g:
+            g.write("\n".join(notes) + "\n\n")
+            if detail:
+                g.write("\n".join(["| Fichier | Antivirus | Nom donné |", "| --- | --- | --- |", *detail]) + "\n")
+    if "--zero" in sys.argv and any(x["n"] for x in resultats):
+        sys.exit("::error::Des antivirus signalent cette version : elle n'est pas publiée.")
 
 
 if __name__ == "__main__":

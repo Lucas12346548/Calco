@@ -21,7 +21,7 @@ function Code($argument) {
 }
 
 # Installation
-$p = Start-Process $setup -ArgumentList '/S' -PassThru -Wait
+$p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -PassThru -Wait
 if ($p.ExitCode -ne 0 -or -not (Test-Path $exe) -or -not (Test-Path $maj)) { throw "installation : code $($p.ExitCode)" }
 
 # RAM : la mémoire privée est le chiffre du Gestionnaire des tâches.
@@ -82,7 +82,7 @@ try {
 } finally { Stop-Process -Id $serveur.Id -Force }
 
 # Désinstallation, avec Calco ouvert
-Start-Process (Join-Path $dossier 'Desinstaller.exe') -ArgumentList '/S' -Wait
+Start-Process (Join-Path $dossier 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
 Attendre 'désinstallation' 30 { -not (Test-Path $dossier) }
 if (Test-Path 'HKCU:\Software\Calco') { throw 'des réglages sont restés' }
 Write-Host 'Tous les essais sont bons.'

@@ -1,0 +1,3 @@
+# Aucun fichier Visual C++ à installer à côté de Calco.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
