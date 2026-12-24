@@ -27,7 +27,9 @@ foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/V
     New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Theme -PropertyType DWord -Value 5 | Out-Null
     $vieux = Start-Process $exe -PassThru
     Start-Sleep 2
-    $p = Start-Process $setup -ArgumentList $v[2] -PassThru -Wait
+    # Sans -Wait : il attendrait aussi le Calco rouvert.
+    $p = Start-Process $setup -ArgumentList $v[2] -PassThru; $null = $p.Handle
+    if (-not $p.WaitForExit(30000)) { throw 'l installateur ne finit pas' }
     if ($p.ExitCode -ne 0 -or (Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "mise à jour depuis la $($v[0]) : code $($p.ExitCode)" }
     if (-not $vieux.HasExited) { throw 'l ancien Calco est resté ouvert' }
     Attendre 'réouverture' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }

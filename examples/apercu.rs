@@ -41,7 +41,20 @@ fn main() {
     ui.pointer_leave();
     ui.act(Act::History);
     keys(&mut ui, "19.99*3");
-    ui.set_update(Update::Ready("1.2.0".into()));
+    ui.set_can_update(true);
+    ui.set_checked("24/12/2026 à 19:10".into());
+    ui.act(Act::Settings);
+    while ui.tick(0.016) {}
+    shot("parametres", 2.0, &ui);
+    ui.set_news("1.3.0", &["1. Dix nouveaux thèmes.", "2. Un bouton Paramètres à côté de l'épingle.", "3. Beaucoup moins de processeur."], &fonts);
+    ui.wheel(-9.0);
     while ui.tick(0.016) {}
     shot("mise-a-jour", 2.0, &ui);
+    // Un Calco par thème.
+    for i in 0..calco_core::theme::COUNT {
+        let mut ui = Ui::new();
+        ui.set_prefs(Prefs { theme: i, ..Prefs::default() }, false);
+        keys(&mut ui, "1250*1.2");
+        shot(&format!("theme-{i:02}"), 1.0, &ui);
+    }
 }

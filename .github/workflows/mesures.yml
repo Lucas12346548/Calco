@@ -8,7 +8,7 @@ permissions:
 jobs:
   installateur:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
@@ -19,9 +19,11 @@ jobs:
           New-Item -ItemType Directory essai | Out-Null
           Copy-Item target-essai/release/calco-maj.exe essai/Calco-maj.exe
       - shell: pwsh
+        timeout-minutes: 6
         if: always()
         run: ./essais/windows.ps1
       - shell: pwsh
+        timeout-minutes: 9
         if: always()
         run: ./essais/installateur.ps1
       - shell: pwsh
