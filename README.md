@@ -38,9 +38,10 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier.
 3. Racine, carré, puissance, pi et pourcentages.
 4. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
 5. Historique des 50 derniers calculs.
-6. Fenêtre épinglée au dessus des autres.
-7. Copier et coller un calcul entier.
-8. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
+6. Huit thèmes, sombres et clairs.
+7. Fenêtre épinglée au dessus des autres.
+8. Copier et coller un calcul entier.
+9. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![Calco pendant la frappe, après le résultat et avec l'historique ouvert](images/ecrans.png)
 
@@ -72,6 +73,14 @@ La touche `( )` ouvre ou ferme la parenthèse selon le calcul. Une parenthèse o
 
 Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pour reprendre son résultat. L'historique s'efface quand tu fermes Calco.
 
+## Thèmes
+
+![Les huit thèmes : Pétrole, Nuit, Cerise, Maquis, Charbon, Sable, Givre et Lilas](images/themes.png)
+
+Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix.
+
+Pour couper les animations, coupe celles de Windows : Calco suit ce réglage.
+
 ## Raccourcis
 
 | Touche | Effet |
@@ -84,6 +93,7 @@ Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pou
 | P | pi |
 | `^` puis un chiffre | puissance |
 | H | historique |
+| T | thèmes |
 | Ctrl + C | copier le résultat |
 | Ctrl + V | coller un calcul |
 
@@ -118,13 +128,13 @@ Sur un écran réglé à 200 %, l'image de la fenêtre est quatre fois plus gran
 
 Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
 
-À partir de la 1.1.1, chaque version passe chez [VirusTotal](https://www.virustotal.com) avant sa publication. Une seule détection, sur environ 70 antivirus, et la version ne sort pas. La 1.1.0 est sortie avant cette règle.
+Chaque version passe chez [VirusTotal](https://www.virustotal.com) avant sa publication, avec environ 70 antivirus. Un virus reconnu par son nom, ou 5 antivirus qui signalent le même fichier, et la version ne sort pas. Une alerte d'IA isolée ne bloque pas, mais elle est toujours comptée et affichée ici.
 
 Des antivirus peuvent signaler Calco, car il est récent et pas signé. Ouvre le rapport pour voir lesquels et sous quel nom. Un nom qui contient `!ml`, `Evo-gen` ou `ml.score` vient d'une détection automatique, sans virus connu reconnu. Si tu as un doute, ne lance pas le fichier : le code est public, tu peux le lire et le compiler.
 
 ## Vie privée
 
-1. Tes calculs restent sur ton PC et ne sont jamais enregistrés dans un fichier.
+1. Tes calculs restent sur ton PC et ne sont jamais enregistrés. Calco garde seulement ton thème et la date de sa dernière recherche de mise à jour.
 2. Calco n'envoie aucune statistique.
 3. Calco contacte seulement GitHub, pour les mises à jour. La version sans installation ne contacte personne.
 
@@ -155,7 +165,7 @@ Les fichiers arrivent dans `dist`. Pour le programme seul, `cargo build --releas
 2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
 3. Envoie les changements sur la branche `main`.
 
-GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, puis envoie les fichiers à VirusTotal. Avec 0 détection, la version est publiée et annoncée sur Discord. Sinon, rien ne sort. Après la correction d'une erreur par un antivirus, relance l'étape avec "Re-run failed jobs" : les mêmes fichiers sont analysés à nouveau. Une version déjà publiée n'est pas remplacée.
+GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, puis envoie les fichiers à VirusTotal. Sans virus reconnu, et avec moins de 5 alertes par fichier, la version est publiée et annoncée sur Discord. Sinon, rien ne sort. Après la correction d'une erreur par un antivirus, relance l'étape avec "Re-run failed jobs" : les mêmes fichiers sont analysés à nouveau. Une version déjà publiée n'est pas remplacée.
 
 L'analyse utilise le secret `VT_API_KEY`. L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dépôt.
 
