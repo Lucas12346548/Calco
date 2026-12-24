@@ -14,7 +14,7 @@ jobs:
       - shell: pwsh
         run: |
           Invoke-WebRequest https://github.com/Lucas12346548/Calco/releases/download/v1.2.0/Calco-1.2.0-sans-installation.exe -OutFile avant.exe
-          (cd essais/temoin && cargo build --release -q)
+          cargo build --release -q --manifest-path essais/temoin/Cargo.toml
           ./essais/mesures.ps1 (Resolve-Path avant.exe) '1.2.0'
           ./essais/mesures.ps1 (Resolve-Path essais/temoin/target/release/temoin.exe) 'fenêtre vide' -Repos 10 -SansClavier
           (Get-CimInstance Win32_OperatingSystem).Caption
