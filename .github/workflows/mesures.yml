@@ -1,4 +1,3 @@
-# Mesure le processeur et la mémoire sur les branches de travail, avant et après. Ne publie rien.
 name: Mesures
 on:
   push:
@@ -6,17 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
-  calco:
+  reelle:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          Invoke-WebRequest https://github.com/Lucas12346548/Calco/releases/download/v1.2.0/Calco-1.2.0-sans-installation.exe -OutFile avant.exe
-          cargo build --release -q --locked --bin calco
-          if ($LASTEXITCODE) { exit 1 }
-          $e = Resolve-Path target/release/calco.exe
-          ./essais/affichage.ps1 $e
-          ./essais/mesures.ps1 (Resolve-Path avant.exe) '1.2.0'
-          ./essais/mesures.ps1 $e 'nouveau'
+          $ErrorActionPreference = 'Stop'
+          . ./essais/outils.ps1; [Mes]::Animations()
+          $dossier = "$env:LOCALAPPDATA\Programs\Calco"
+          Invoke-WebRequest https://github.com/Lucas12346548/Calco/releases/download/v1.2.0/Calco-1.2.0-Installateur.exe -OutFile a.exe
+          Start-Process ./a.exe '/VERYSILENT' -Wait
+          New-Item -Force 'HKCU:\Software\Calco' | Out-Null
+          New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Theme -PropertyType DWord -Value 3 | Out-Null
+          Start-Process "$dossier\Calco.exe"
+          Attendre 'version trouvée' 60 { (Get-ItemProperty 'HKCU:\Software\Calco').Disponible -eq 1003000 }
+          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); Photo $h "$PWD/avant.png"
+          Write-Host "VRAI version avant : $((Get-Item "$dossier\Calco.exe").VersionInfo.ProductVersion)"
+          $s = [Diagnostics.Stopwatch]::StartNew()
+          [Mes]::Click($h, 187, 23)
+          Attendre 'mise à jour' 90 { (Get-Item "$dossier\Calco.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion -eq '1.3.0' }
+          Attendre 'réouverture' 30 { $n = Fenetre 'CalcoWindow'; $n -ne [IntPtr]::Zero -and $n -ne $h }
+          Write-Host "VRAI mise à jour en un clic finie en $([int]$s.ElapsedMilliseconds) ms, thème $((Get-ItemProperty 'HKCU:\Software\Calco').Theme)"
+          Write-Host "VRAI fichiers : $((Get-ChildItem $dossier).Name -join ' ')"
+          Start-Sleep 3; $h = Fenetre 'CalcoWindow'; [Mes]::Click($h, 135, 23); Start-Sleep 1; [Mes]::Click($h, 170, 460); Start-Sleep 6; Photo $h "$PWD/apres.png"
+          foreach ($f in 'avant.png', 'apres.png') { $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/$f")); $n = 0; for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $f $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ } }
