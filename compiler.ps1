@@ -1,24 +1,29 @@
 # Compile Calco et son installateur sous Windows. Les fichiers arrivent dans dist.
-# Il faut Rust, Visual Studio Build Tools avec le C++, et Inno Setup 6.
+# Il faut Rust et Visual Studio Build Tools avec le C++.
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 Set-Location $PSScriptRoot
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+function Numero($fichier) { (Select-String -Path $fichier -Pattern '^version = "(.+)"')[0].Matches[0].Groups[1].Value }
+$version = Numero Cargo.toml
+if ((Numero installateur/Cargo.toml) -ne $version) { throw 'Mets le même numéro dans Cargo.toml et installateur/Cargo.toml.' }
 cargo build --release --locked
+cargo build --release --locked --manifest-path installateur/Cargo.toml
 New-Item -ItemType Directory -Force dist | Out-Null
 Copy-Item target/release/calco.exe dist/Calco.exe
 Copy-Item target/release/calco-maj.exe dist/Calco-maj.exe
 Copy-Item dist/Calco.exe "dist/Calco-$version-sans-installation.exe"
-$iscc = @(
-    (Get-Command ISCC.exe -ErrorAction SilentlyContinue).Source
-    "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-    "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
-    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
-) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
-if (-not $iscc) { throw 'Inno Setup 6 est introuvable.' }
-& $iscc /Q "/DVersion=$version" installer/calco.iss
-# Fiche lue par la mise à jour automatique.
+# Colle Calco compressé à la fin de l'installateur.
+cargo run --release --locked --manifest-path installateur/Cargo.toml --example empaqueter -- installateur/target/release/installateur.exe "dist/Calco-$version-Installateur.exe" dist/Calco.exe dist/Calco-maj.exe
+# Fiche lue par la mise à jour automatique, avec les nouveautés de CHANGEMENTS.md.
 $f = Get-Item "dist/Calco-$version-Installateur.exe"
 $sha = (Get-FileHash $f).Hash.ToLower()
-[IO.File]::WriteAllText("$PSScriptRoot/dist/calco-update.txt", "version=$version`nsize=$($f.Length)`nsha256=$sha`n")
+$fiche = "version=$version`nsize=$($f.Length)`nsha256=$sha`n"
+$dedans = $false
+foreach ($ligne in Get-Content CHANGEMENTS.md -Encoding utf8) {
+    if ($ligne -match '^## ') { $dedans = $ligne.Trim() -eq "## Version $version" }
+    elseif ($dedans -and $ligne.Trim()) { $fiche += "note=$($ligne.Trim())`n" }
+}
+# Calco 1.2.0 refuse une fiche de plus de 4096 octets.
+if ([Text.Encoding]::UTF8.GetByteCount($fiche) -gt 4000) { throw 'Les nouveautés sont trop longues pour la fiche.' }
+[IO.File]::WriteAllText("$PSScriptRoot/dist/calco-update.txt", $fiche)
 Get-ChildItem dist | Format-Table Name, Length

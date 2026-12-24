@@ -1,0 +1,22 @@
+# Mesure le processeur et la mémoire sur les branches de travail, avant et après. Ne publie rien.
+name: Mesures
+on:
+  push:
+    branches: ['essai/**']
+permissions:
+  contents: read
+jobs:
+  calco:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/Lucas12346548/Calco/releases/download/v1.2.0/Calco-1.2.0-sans-installation.exe -OutFile avant.exe
+          cargo build --release -q --locked --bin calco
+          if ($LASTEXITCODE) { exit 1 }
+          $e = Resolve-Path target/release/calco.exe
+          ./essais/affichage.ps1 $e
+          ./essais/mesures.ps1 (Resolve-Path avant.exe) '1.2.0'
+          ./essais/mesures.ps1 $e 'nouveau'

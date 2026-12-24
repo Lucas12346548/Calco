@@ -14,12 +14,16 @@ fn main() {
 mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
-    use calco_core::ui::{Act, Effect, H, Ui, Update, W};
-    use calco_core::version::{UP_TO_DATE, is_newer, label};
+    use calco_core::ui::{Act, Effect, H, Phase, Prefs, Ui, W};
+    use calco_core::version::{FAILED, OFFLINE, UP_TO_DATE, is_newer, label};
     use std::cell::RefCell;
+    use std::io::{BufRead, BufReader};
+    use std::os::windows::process::CommandExt;
+    use std::path::PathBuf;
     use std::mem::zeroed;
     use std::ptr::{null, null_mut};
-    use std::process::{Child, Command};
+    use std::process::{Command, Stdio};
+    use std::sync::Mutex;
     use std::time::{Instant, SystemTime};
     use windows_sys::Win32::Foundation::*;
     use windows_sys::Win32::Graphics::Gdi::*;
@@ -27,18 +31,19 @@ mod win {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Memory::*;
     use windows_sys::Win32::System::Registry::*;
-    use windows_sys::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
+    use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
+    /// Tourne seulement pendant une animation.
     const FRAME: usize = 1;
-    const IDLE: usize = 2;
-    const SEARCH: usize = 3;
-    const CHILD: usize = 4;
-    const TIMEOUT: usize = 5;
-    /// Une recherche au plus toutes les 6 heures, même si Calco est ouvert souvent.
-    const SEARCH_EVERY: u32 = 6 * 3600;
+    /// Une seule fois, après le lancement d'un installateur.
+    const TIMEOUT: usize = 2;
+    /// L'installateur demande à Calco de garder l'historique puis de se fermer.
+    const WM_SAVE_AND_CLOSE: u32 = WM_APP + 1;
+    /// Calco-maj.exe a répondu : voir NEWS.
+    const WM_NEWS: u32 = WM_APP + 2;
     const CF_UNICODETEXT: u32 = 13;
     const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -92,8 +97,6 @@ mod win {
         last: Instant,
         running: bool,
         tracking: bool,
-        /// Calco-maj.exe en cours, et vrai s'il installe.
-        child: Option<(Child, bool)>,
     }
 
     impl App {
@@ -101,8 +104,12 @@ mod win {
             ((W * self.scale).round() as i32, (H * self.scale).round() as i32)
         }
 
+        /// Redessine les zones qui ont changé et n'envoie qu'elles à Windows.
         unsafe fn render(&mut self, hwnd: HWND) {
             unsafe {
+                if !self.ui.is_dirty() {
+                    return;
+                }
                 let (w, h) = self.size();
                 if self.surface.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
                     self.surface = None;
@@ -111,7 +118,7 @@ mod win {
                 let Some(s) = &self.surface else { return };
                 GdiFlush();
                 let buf = std::slice::from_raw_parts_mut(s.bits, (w * h) as usize);
-                self.ui.draw(&mut Canvas::new(buf, w, h, self.scale, &self.fonts));
+                let zones = self.ui.draw_changes(&mut Canvas::new(buf, w, h, self.scale, &self.fonts));
                 let size = SIZE { cx: w, cy: h };
                 let src = POINT { x: 0, y: 0 };
                 let blend = BLENDFUNCTION {
@@ -120,20 +127,35 @@ mod win {
                     SourceConstantAlpha: 255,
                     AlphaFormat: AC_SRC_ALPHA as u8,
                 };
-                UpdateLayeredWindow(hwnd, null_mut(), null(), &size, s.dc, &src, 0, &blend, ULW_ALPHA);
+                for [left, top, right, bottom] in zones {
+                    let dirty = RECT { left, top, right, bottom };
+                    let info = UPDATELAYEREDWINDOWINFO {
+                        cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+                        hdcDst: null_mut(),
+                        pptDst: null(),
+                        psize: &size,
+                        hdcSrc: s.dc,
+                        pptSrc: &src,
+                        crKey: 0,
+                        pblend: &blend,
+                        dwFlags: ULW_ALPHA,
+                        prcDirty: &dirty,
+                    };
+                    UpdateLayeredWindowIndirect(hwnd, &info);
+                }
             }
         }
 
-        /// Lance la boucle d'animation. Elle s'arrête seule, le processeur reste à 0 % au repos.
+        /// Lance les images d'une animation. Elles s'arrêtent seules : sans animation, aucun minuteur ne tourne.
         unsafe fn wake(&mut self, hwnd: HWND) {
             unsafe {
-                if !self.running {
+                if IsIconic(hwnd) != 0 || IsWindowVisible(hwnd) == 0 {
+                    self.sleep(hwnd);
+                } else if !self.running {
                     self.running = true;
                     self.last = Instant::now();
-                    KillTimer(hwnd, IDLE);
                     SetTimer(hwnd, FRAME, 10, None);
                 }
-                self.render(hwnd);
             }
         }
 
@@ -144,11 +166,22 @@ mod win {
                 let busy = self.ui.tick(dt);
                 self.render(hwnd);
                 if !busy {
-                    self.running = false;
-                    KillTimer(hwnd, FRAME);
-                    SetTimer(hwnd, IDLE, 1500, None);
+                    self.stop(hwnd);
                 }
             }
+        }
+
+        /// Coupe le minuteur et rend l'image de travail. Windows garde ce qui est affiché.
+        unsafe fn stop(&mut self, hwnd: HWND) {
+            self.running = false;
+            self.surface = None;
+            unsafe { KillTimer(hwnd, FRAME) };
+        }
+
+        /// Fenêtre réduite ou cachée : rien n'est dessiné.
+        unsafe fn sleep(&mut self, hwnd: HWND) {
+            self.ui.finish();
+            unsafe { self.stop(hwnd) };
         }
     }
 
@@ -163,13 +196,6 @@ mod win {
 
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
-    }
-
-    /// Rend à Windows la mémoire de démarrage devenue inutile.
-    unsafe fn trim() {
-        unsafe {
-            SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
-        }
     }
 
     pub fn run() {
@@ -211,25 +237,35 @@ mod win {
             let hsmall = LoadImageW(inst, icon, IMAGE_ICON, small, small, LR_SHARED);
             SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, hsmall as isize);
 
+            let fonts = Fonts::load();
             let mut ui = Ui::new();
-            let mut anim: i32 = 1;
-            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut anim).cast(), 0);
-            ui.motion = anim != 0;
+            ui.set_system_motion(windows_animates());
+            ui.set_prefs(read_prefs(), windows_is_light());
+            if let Some(f) = history_file() {
+                if let Ok(t) = std::fs::read_to_string(&f) {
+                    ui.import_history(&t);
+                    let _ = std::fs::remove_file(f);
+                }
+            }
             // La version sans installation n'a pas Calco-maj.exe : elle ne cherche rien.
-            ui.set_theme(reg_get("Theme") as usize);
             let updates = updater().is_some();
             if updates {
-                show_known(&mut ui);
+                ui.set_can_update(true);
+                ui.set_checked(local_date(reg_get("Verification", 0)));
+                let known = reg_get("Disponible", 0);
+                if is_newer(known) {
+                    ui.set_news(&label(known), &[], &fonts);
+                }
             }
+            let auto = ui.prefs().auto;
             let mut app = App {
                 ui,
-                fonts: Fonts::load(),
+                fonts,
                 surface: None,
                 scale: dpi as f32 / 96.0,
                 last: Instant::now(),
                 running: false,
                 tracking: false,
-                child: None,
             };
 
             // Centre dans l'écran, sans jamais dépasser sa hauteur.
@@ -244,12 +280,11 @@ mod win {
             APP.with(|a| *a.borrow_mut() = Some(app));
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
-            SetTimer(hwnd, IDLE, 1500, None);
-            if updates {
-                SetTimer(hwnd, SEARCH, 2500, None);
-            }
             // Lance l'animation d'ouverture.
             with(|a| a.wake(hwnd));
+            if updates && auto {
+                ask_updater(hwnd, false);
+            }
 
             let mut m: MSG = zeroed();
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
@@ -259,20 +294,35 @@ mod win {
         }
     }
 
-    fn updater() -> Option<std::path::PathBuf> {
+    fn updater() -> Option<PathBuf> {
         let p = std::env::current_exe().ok()?.with_file_name("Calco-maj.exe");
         p.is_file().then_some(p)
     }
 
-    fn reg_get(name: &str) -> u32 {
-        let (mut v, mut n) = (0u32, 4u32);
-        unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER, wide("Software\\Calco").as_ptr(), wide(name).as_ptr(),
-                RRF_RT_REG_DWORD, null_mut(), (&raw mut v).cast(), &mut n,
-            );
+    /// Existe seulement le temps d'une mise à jour.
+    fn history_file() -> Option<PathBuf> {
+        Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Calco").join("historique.txt"))
+    }
+    fn save_history(ui: &Ui) {
+        let text = ui.export_history();
+        if let Some(f) = history_file().filter(|_| !text.is_empty()) {
+            let _ = f.parent().map(std::fs::create_dir_all);
+            let _ = std::fs::write(f, text);
         }
-        v
+    }
+
+    fn reg_read(key: &str, name: &str, default: u32) -> u32 {
+        let (mut v, mut n) = (0u32, 4u32);
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr(),
+                RRF_RT_REG_DWORD, null_mut(), (&raw mut v).cast(), &mut n,
+            )
+        };
+        if r == 0 { v } else { default }
+    }
+    fn reg_get(name: &str, default: u32) -> u32 {
+        reg_read("Software\\Calco", name, default)
     }
     fn reg_set(name: &str, v: u32) {
         unsafe {
@@ -283,69 +333,138 @@ mod win {
         }
     }
 
-    /// Affiche la version trouvée lors d'une recherche précédente.
-    fn show_known(ui: &mut Ui) {
-        let n = reg_get("Disponible");
-        ui.set_update(if is_newer(n) { Update::Ready(label(n)) } else { Update::None });
+    fn read_prefs() -> Prefs {
+        let d = Prefs::default();
+        Prefs {
+            theme: reg_get("Theme", d.theme as u32) as usize,
+            follow: reg_get("SuivreWindows", d.follow as u32) != 0,
+            dark: reg_get("Sombre", d.dark as u32) as usize,
+            light: reg_get("Clair", d.light as u32) as usize,
+            animations: reg_get("Animations", d.animations as u32) != 0,
+            auto: reg_get("Auto", d.auto as u32) != 0,
+        }
+    }
+    fn save_prefs(p: Prefs) {
+        for (name, v) in [
+            ("Theme", p.theme as u32),
+            ("SuivreWindows", p.follow as u32),
+            ("Sombre", p.dark as u32),
+            ("Clair", p.light as u32),
+            ("Animations", p.animations as u32),
+            ("Auto", p.auto as u32),
+        ] {
+            reg_set(name, v);
+        }
     }
 
-    fn start(a: &mut App, hwnd: HWND, installing: bool) {
-        if a.child.is_some() {
-            return;
-        }
-        let word = if installing { "installer" } else { "verifier" };
-        match updater().and_then(|p| Command::new(p).arg(word).spawn().ok()) {
-            Some(c) => {
-                a.child = Some((c, installing));
-                unsafe { SetTimer(hwnd, CHILD, 300, None) };
-            }
-            None if installing => a.ui.set_update(Update::Failed),
-            None => {}
-        }
+    fn windows_is_light() -> bool {
+        reg_read("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", "AppsUseLightTheme", 1) != 0
+    }
+    fn windows_animates() -> bool {
+        let mut on: i32 = 1;
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        on != 0
     }
 
     fn now() -> u32 {
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32)
     }
-
-    unsafe fn search(a: &mut App, hwnd: HWND) {
-        let age = now().wrapping_sub(reg_get("Verification"));
-        if age >= SEARCH_EVERY {
-            start(a, hwnd, false);
+    /// « 24/12/2026 à 19:10 », à l'heure du PC. Vide si la date est inconnue.
+    fn local_date(t: u32) -> String {
+        if t == 0 {
+            return String::new();
         }
-        // Vérifie de temps en temps si la fenêtre reste ouverte.
-        unsafe { SetTimer(hwnd, SEARCH, 3600 * 1000, None) };
+        let ticks = (t as u64 + 11_644_473_600) * 10_000_000;
+        let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
+        unsafe {
+            let (mut utc, mut l): (SYSTEMTIME, SYSTEMTIME) = (zeroed(), zeroed());
+            FileTimeToSystemTime(&ft, &mut utc);
+            if SystemTimeToTzSpecificLocalTime(null(), &utc, &mut l) == 0 {
+                l = utc;
+            }
+            format!("{:02}/{:02}/{} à {:02}:{:02}", l.wDay, l.wMonth, l.wYear, l.wHour, l.wMinute)
+        }
     }
 
-    /// Lit la réponse de Calco-maj.exe quand il a fini.
-    unsafe fn poll_child(a: &mut App, hwnd: HWND) {
-        unsafe {
-            let Some((c, installing)) = &mut a.child else {
-                KillTimer(hwnd, CHILD);
-                return;
-            };
-            let code = match c.try_wait() {
-                Ok(None) => return,
-                Ok(Some(s)) => s.code().unwrap_or(1) as u32,
-                Err(_) => 1,
-            };
-            let installing = *installing;
-            a.child = None;
-            KillTimer(hwnd, CHILD);
-            if installing {
-                if code == UP_TO_DATE {
-                    // L'installateur ferme Calco. S'il n'y arrive pas, le bouton revient.
-                    SetTimer(hwnd, TIMEOUT, 60_000, None);
-                } else {
-                    a.ui.set_update(Update::Failed);
-                }
-            } else if code == UP_TO_DATE || code > 1000 {
-                reg_set("Verification", now());
-                reg_set("Disponible", code);
-                show_known(&mut a.ui);
+    /// Ce que dit Calco-maj.exe.
+    enum News {
+        Percent(u8),
+        /// Fin d'une recherche : code de sortie et nouveautés.
+        Checked(u32, Vec<String>),
+        /// Fin d'un téléchargement. L'installateur est lancé si le code vaut 0.
+        Installed(u32),
+    }
+    static NEWS: Mutex<Vec<News>> = Mutex::new(Vec::new());
+
+    /// Lance Calco-maj.exe et attend sa réponse dans un fil qui se ferme ensuite.
+    fn ask_updater(hwnd: HWND, install: bool) {
+        let window = hwnd as usize;
+        let tell = move |n: News| {
+            if let Ok(mut q) = NEWS.lock() {
+                q.push(n);
             }
-            a.wake(hwnd);
+            unsafe { PostMessageW(window as HWND, WM_NEWS, 0, 0) };
+        };
+        std::thread::spawn(move || {
+            let mut notes = Vec::new();
+            let code = run_updater(if install { "installer" } else { "verifier" }, |line| {
+                if let Some(n) = line.strip_prefix("P ").and_then(|n| n.parse().ok()) {
+                    tell(News::Percent(n));
+                } else if let Some(n) = line.strip_prefix("note=") {
+                    notes.push(n.to_string());
+                }
+            });
+            let code = code.unwrap_or(FAILED);
+            tell(if install { News::Installed(code) } else { News::Checked(code, notes) });
+        });
+    }
+    fn run_updater(word: &str, mut line: impl FnMut(&str)) -> Option<u32> {
+        const NO_CONSOLE: u32 = 0x0800_0000;
+        let mut c = Command::new(updater()?)
+            .arg(word)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .creation_flags(NO_CONSOLE)
+            .spawn()
+            .ok()?;
+        for l in BufReader::with_capacity(1024, c.stdout.take()?).lines().map_while(Result::ok) {
+            line(&l);
         }
+        c.wait().ok()?.code().map(|c| c as u32)
+    }
+
+    unsafe fn read_news(a: &mut App, hwnd: HWND) {
+        let all = NEWS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for n in all {
+            match n {
+                News::Percent(n) => a.ui.set_phase(Phase::Downloading(n)),
+                // L'installateur ferme Calco. S'il n'y arrive pas, le bouton revient.
+                News::Installed(UP_TO_DATE) => {
+                    a.ui.set_phase(Phase::Installing);
+                    unsafe { SetTimer(hwnd, TIMEOUT, 60_000, None) };
+                }
+                News::Installed(_) => a.ui.set_phase(Phase::Failed),
+                // Un téléchargement est en cours : son état compte plus.
+                News::Checked(..) if matches!(a.ui.phase(), Phase::Downloading(_) | Phase::Installing) => {}
+                News::Checked(OFFLINE, _) => a.ui.set_phase(Phase::Offline),
+                News::Checked(code, notes) if code == UP_TO_DATE || code > 1000 => {
+                    let t = now();
+                    reg_set("Verification", t);
+                    reg_set("Disponible", code);
+                    a.ui.set_checked(local_date(t));
+                    if is_newer(code) {
+                        let notes: Vec<&str> = notes.iter().map(String::as_str).collect();
+                        a.ui.set_news(&label(code), &notes, &a.fonts);
+                    } else {
+                        a.ui.forget_news();
+                        a.ui.set_phase(Phase::UpToDate);
+                    }
+                }
+                News::Checked(..) => a.ui.set_phase(Phase::Unreachable),
+            }
+        }
+        unsafe { a.wake(hwnd) };
     }
 
     fn fit_scale(scale: f32, work: RECT) -> f32 {
@@ -362,13 +481,13 @@ mod win {
                         set_clipboard(hwnd, &t);
                     }
                 }
-                Effect::Theme(i) => reg_set("Theme", i as u32),
-                Effect::Update => {
-                    with(|a| {
-                        start(a, hwnd, true);
-                        a.wake(hwnd);
-                    });
+                Effect::Save => {
+                    if let Some(p) = with(|a| a.ui.prefs()) {
+                        save_prefs(p);
+                    }
                 }
+                Effect::Check => ask_updater(hwnd, false),
+                Effect::Update => ask_updater(hwnd, true),
                 Effect::Pin(on) => {
                     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
                     SetWindowPos(hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -450,20 +569,24 @@ mod win {
                 WM_TIMER if wp == FRAME => {
                     with(|a| a.frame(hwnd));
                 }
-                WM_TIMER if wp == IDLE => {
-                    KillTimer(hwnd, IDLE);
-                    trim();
-                }
-                WM_TIMER if wp == SEARCH => {
-                    with(|a| search(a, hwnd));
-                }
-                WM_TIMER if wp == CHILD => {
-                    with(|a| poll_child(a, hwnd));
-                }
                 WM_TIMER if wp == TIMEOUT => {
                     KillTimer(hwnd, TIMEOUT);
                     with(|a| {
-                        a.ui.set_update(Update::Failed);
+                        a.ui.set_phase(Phase::Failed);
+                        a.wake(hwnd);
+                    });
+                }
+                WM_NEWS => {
+                    with(|a| read_news(a, hwnd));
+                }
+                WM_SAVE_AND_CLOSE => {
+                    with(|a| save_history(&a.ui));
+                    DestroyWindow(hwnd);
+                }
+                WM_SETTINGCHANGE => {
+                    with(|a| {
+                        a.ui.set_system_motion(windows_animates());
+                        a.ui.set_system_light(windows_is_light());
                         a.wake(hwnd);
                     });
                 }
@@ -488,8 +611,9 @@ mod win {
                 WM_MOUSELEAVE => {
                     with(|a| {
                         a.tracking = false;
-                        a.ui.pointer_leave();
-                        a.wake(hwnd);
+                        if a.ui.pointer_leave() {
+                            a.wake(hwnd);
+                        }
                     });
                 }
                 WM_LBUTTONDOWN => {
@@ -509,9 +633,10 @@ mod win {
                 }
                 WM_MOUSEWHEEL => {
                     let n = ((wp >> 16) as i16) as f32 / 120.0;
-                    act(hwnd, |u| {
-                        u.wheel(n);
-                        Effect::None
+                    with(|a| {
+                        if a.ui.wheel(n) {
+                            a.wake(hwnd);
+                        }
                     });
                 }
                 WM_CHAR => {
@@ -519,10 +644,7 @@ mod win {
                     match c {
                         '\r' | '\n' | '=' => act(hwnd, |u| u.act(Act::Equals)),
                         '\u{8}' => act(hwnd, |u| u.act(Act::Back)),
-                        '\u{1b}' => act(hwnd, |u| {
-                            u.escape();
-                            Effect::None
-                        }),
+                        '\u{1b}' => act(hwnd, |u| u.escape()),
                         '\u{3}' => act(hwnd, |u| u.copy()),
                         '\u{16}' => {
                             let t = get_clipboard(hwnd);
@@ -532,6 +654,7 @@ mod win {
                             });
                         }
                         't' | 'T' => act(hwnd, |u| u.act(Act::Themes)),
+                        's' | 'S' => act(hwnd, |u| u.act(Act::Settings)),
                         'h' | 'H' => act(hwnd, |u| u.act(Act::History)),
                         c => {
                             if let Some(k) = map_char(c) {
@@ -546,9 +669,14 @@ mod win {
                     _ => {}
                 },
                 WM_SIZE => {
-                    if wp == SIZE_MINIMIZED as usize {
-                        trim();
-                    }
+                    with(|a| {
+                        if wp == SIZE_MINIMIZED as usize {
+                            a.sleep(hwnd);
+                        } else {
+                            a.ui.mark_all();
+                            a.wake(hwnd);
+                        }
+                    });
                 }
                 WM_DPICHANGED => {
                     let r = &*(lp as *const RECT);
@@ -558,7 +686,9 @@ mod win {
                     SetWindowPos(hwnd, null_mut(), r.left, r.top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
                     with(|a| {
                         a.scale = fit_scale((wp & 0xffff) as f32 / 96.0, mi.rcWork);
+                        a.ui.mark_all();
                         a.render(hwnd);
+                        a.wake(hwnd);
                     });
                 }
                 WM_DESTROY => PostQuitMessage(0),

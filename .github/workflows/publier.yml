@@ -4,7 +4,7 @@ name: Publier
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'installer/**', 'assets/**', 'essais/**', 'build.rs', 'compiler.ps1', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
+    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'build.rs', 'compiler.ps1', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
   workflow_dispatch:
 
 permissions:
@@ -24,9 +24,12 @@ jobs:
         run: |
           rustup toolchain install $env:RUST --profile minimal --no-self-update
           rustup default $env:RUST
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
-      - name: Tester les calculs
-        run: cargo test --release --locked --lib
+      - name: Tester les calculs, l'interface et le paquet
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --release --locked --lib
+          cargo test --release --locked --lib --manifest-path installateur/Cargo.toml
       - name: Compiler
         shell: pwsh
         run: |
@@ -63,6 +66,9 @@ jobs:
       - name: Installation, RAM et mise à jour
         shell: pwsh
         run: ./essais/windows.ps1
+      - name: Écrans de l'installateur, annulation et coupures
+        shell: pwsh
+        run: ./essais/installateur.ps1
 
   publier:
     needs: [compiler, essai]
@@ -90,6 +96,10 @@ jobs:
             echo "Il manque la partie \"## Version $version\" dans CHANGEMENTS.md."
             exit 1
           fi
+          {
+            echo; echo "### Empreinte SHA-256"
+            (cd dist && sha256sum "Calco-$version-Installateur.exe" "Calco-$version-sans-installation.exe") | awk '{ print "`" $1 "`  " $2 "  " }'
+          } >> notes.md
           gh release create "v$version" --target "$GITHUB_SHA" --title "Calco $version" --notes-file notes.md \
             "dist/Calco-$version-Installateur.exe" \
             "dist/Calco-$version-sans-installation.exe" \

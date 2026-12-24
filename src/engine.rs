@@ -57,6 +57,21 @@ impl Val {
     }
 }
 
+/// Valeur exacte au format texte, pour la relire plus tard.
+pub fn store(v: Val) -> String {
+    match v {
+        Val::D(d) => format!("d{d}"),
+        Val::F(f) => format!("f{:016x}", f.to_bits()),
+    }
+}
+pub fn unstore(t: &str) -> Option<Val> {
+    if let Some(d) = t.strip_prefix('d') {
+        return Decimal::from_str(d).ok().map(Val::D);
+    }
+    let f = f64::from_bits(u64::from_str_radix(t.strip_prefix('f')?, 16).ok()?);
+    f.is_finite().then_some(Val::F(f))
+}
+
 fn float(f: f64) -> Res {
     if f.is_nan() {
         Err(Error::Domain)
