@@ -204,7 +204,7 @@ pub struct Ui {
     pill: f32,
     pill_hover: f32,
     /// Zones à redessiner.
-    dirty: [[f32; 4]; 6],
+    dirty: [[f32; 4]; 16],
     dirty_n: usize,
 }
 
@@ -222,6 +222,12 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 fn grow(r: [f32; 4], m: f32) -> [f32; 4] {
     [r[0] - m, r[1] - m, r[2] + 2.0 * m, r[3] + 2.0 * m]
+}
+/// Force de la vague sur une touche, `t` secondes après le signe égal.
+fn wave_on(k: &Key, eq: (f32, f32), t: f32) -> f32 {
+    let far = ((k.r[0] + k.r[2] / 2.0 - eq.0).powi(2) + (k.r[1] + k.r[3] / 2.0 - eq.1).powi(2)).sqrt();
+    let near = 1.0 - (far - t / WAVE * 480.0).abs() / 70.0;
+    near.max(0.0) * (1.0 - t / WAVE)
 }
 fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let (x, y) = (a[0].min(b[0]), a[1].min(b[1]));
@@ -344,7 +350,7 @@ impl Ui {
             checked: String::new(),
             pill: 0.0,
             pill_hover: 0.0,
-            dirty: [FULL; 6],
+            dirty: [FULL; 16],
             dirty_n: 1,
         }
     }
@@ -375,6 +381,20 @@ impl Ui {
         self.dirty[0] = FULL;
     }
 
+    /// Marque les touches éclairées par la vague.
+    fn mark_wave(&mut self) {
+        let eq = self.eq_center();
+        for i in 0..self.keys.len() {
+            let k = &self.keys[i];
+            if k.style != Style::Icon && wave_on(k, eq, self.wave) > 0.0 {
+                let r = grow(k.r, 3.5);
+                self.mark(r);
+            }
+        }
+    }
+    fn eq_center(&self) -> (f32, f32) {
+        self.keys.last().map_or((W, H), |k| (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0))
+    }
     /// Haut du panneau ouvert.
     fn top(&self) -> f32 {
         if self.kind == Panel::Settings { SETTINGS_Y } else { PANEL_Y }
@@ -801,6 +821,7 @@ impl Ui {
                 self.note.clear();
                 self.error = false;
                 self.settle = if self.motion() { 0.0 } else { 1.0 };
+                self.mark_wave();
                 self.wave = 0.0;
                 self.slide = 1.0;
                 self.history.insert(0, (text, v));
@@ -859,7 +880,7 @@ impl Ui {
             moves |= chase(&mut k.press, held as u8 as f32, 13.0, dt);
             moves |= run(&mut k.ripple, 1.0, dt / 0.38);
             if moves {
-                let r = grow(k.r, 4.0);
+                let r = grow(k.r, 3.5);
                 self.mark(r);
                 busy = true;
             }
@@ -917,8 +938,15 @@ impl Ui {
             self.mark(DISPLAY);
         }
 
-        let mut keyboard = run(&mut self.wave, WAVE, dt);
-        keyboard |= run(&mut self.intro, INTRO, dt);
+        // La vague ne redessine que les touches qu'elle traverse.
+        if self.wave < WAVE {
+            self.mark_wave();
+        }
+        let wave = run(&mut self.wave, WAVE, dt);
+        if wave {
+            self.mark_wave();
+        }
+        let keyboard = run(&mut self.intro, INTRO, dt);
         if keyboard {
             self.mark([0.0, PANEL_Y, W, H - PANEL_Y]);
         }
@@ -926,7 +954,7 @@ impl Ui {
         if palette {
             self.mark_all();
         }
-        busy | pill | panel | display | keyboard | palette
+        busy | pill | panel | display | wave | keyboard | palette
     }
 
     /// Termine toutes les animations d'un coup, pour une fenêtre réduite ou cachée.
@@ -967,16 +995,14 @@ impl Ui {
             self.draw_display(c, p);
         }
         if self.panel < 1.0 {
-            let eq = self.keys.last().map_or((W, H), |k| (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0));
+            let eq = self.eq_center();
             for k in self.keys.iter().filter(|k| k.style != Style::Icon) {
                 let (cx, cy) = (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0);
                 if !c.touches([k.r[0] - 4.0, k.r[1] - 4.0, k.r[2] + 8.0, k.r[3] + 30.0]) {
                     continue;
                 }
                 // Onde après « = » : elle part de la touche et traverse le clavier.
-                let far = ((cx - eq.0).powi(2) + (cy - eq.1).powi(2)).sqrt();
-                let near = 1.0 - (far - self.wave / WAVE * 480.0).abs() / 70.0;
-                let wave = near.max(0.0) * (1.0 - self.wave / WAVE);
+                let wave = wave_on(k, eq, self.wave);
                 // Ouverture : les touches montent l'une après l'autre, depuis le haut à gauche.
                 let delay = (cy - 206.0) / 330.0 * 0.22 + cx / W * 0.1;
                 let seen = ease((self.intro - delay) / 0.23);
