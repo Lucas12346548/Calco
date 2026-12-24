@@ -1,0 +1,260 @@
+//! Dessin logiciel antialiasé dans un tampon BGRA. Aucun appel système, donc aucune bibliothèque graphique chargée.
+use ab_glyph::{Font, FontRef, Glyph, GlyphId, PxScale, ScaleFont, point};
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Weight {
+    Regular,
+    Medium,
+}
+
+pub struct Fonts {
+    regular: FontRef<'static>,
+    medium: FontRef<'static>,
+}
+
+impl Fonts {
+    pub fn load() -> Self {
+        let load = |b: &'static [u8]| FontRef::try_from_slice(b).expect("police intégrée");
+        Self {
+            regular: load(include_bytes!("../assets/rubik-400.ttf")),
+            medium: load(include_bytes!("../assets/rubik-500.ttf")),
+        }
+    }
+    fn get(&self, w: Weight) -> &FontRef<'static> {
+        if w == Weight::Regular { &self.regular } else { &self.medium }
+    }
+}
+
+/// Largeur en cadratins des caractères absents de la police.
+fn special(c: char) -> Option<f32> {
+    Some(match c {
+        '\u{202f}' => 0.2,
+        '\u{2009}' => 0.24,
+        '√' => 0.7,
+        'π' => 0.68,
+        _ => return None,
+    })
+}
+
+fn scale_for(f: &FontRef, size: f32) -> PxScale {
+    PxScale::from(size * f.height_unscaled() / f.units_per_em().unwrap_or(1000.0))
+}
+
+pub fn mix(a: u32, b: u32, t: f32) -> u32 {
+    let t = (t.clamp(0.0, 1.0) * 256.0) as i32;
+    let ch = |s: u32| {
+        let (x, y) = ((a >> s & 255) as i32, (b >> s & 255) as i32);
+        ((x + ((y - x) * t >> 8)) as u32) << s
+    };
+    ch(16) | ch(8) | ch(0)
+}
+
+pub struct Canvas<'a> {
+    pub buf: &'a mut [u32],
+    pub w: i32,
+    pub h: i32,
+    /// Pixels réels par unité logique.
+    pub s: f32,
+    /// Zone de dessin permise en pixels réels : x0, y0, x1, y1.
+    clip: [i32; 4],
+    pub fonts: &'a Fonts,
+}
+
+impl<'a> Canvas<'a> {
+    pub fn new(buf: &'a mut [u32], w: i32, h: i32, s: f32, fonts: &'a Fonts) -> Self {
+        assert!(buf.len() >= (w * h) as usize);
+        Self { buf, w, h, s, clip: [0, 0, w, h], fonts }
+    }
+
+    pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
+        let s = self.s;
+        self.clip = [
+            ((x * s).round() as i32).max(0),
+            ((y * s).round() as i32).max(0),
+            (((x + w) * s).round() as i32).min(self.w),
+            (((y + h) * s).round() as i32).min(self.h),
+        ];
+    }
+    pub fn unclip(&mut self) {
+        self.clip = [0, 0, self.w, self.h];
+    }
+
+    #[inline]
+    fn blend(&mut self, x: i32, y: i32, color: u32, a: f32) {
+        let i = (y * self.w + x) as usize;
+        let d = self.buf[i];
+        let a = (a * 256.0) as u32;
+        if a >= 255 {
+            self.buf[i] = 0xff00_0000 | color;
+            return;
+        }
+        let ch = |s: u32| ((color >> s & 255) * a + (d >> s & 255) * (256 - a) + 128 >> 8) << s;
+        self.buf[i] = 0xff00_0000 | ch(16) | ch(8) | ch(0);
+    }
+
+    /// Applique une fonction de distance signée sur une boîte en pixels réels.
+    fn sdf(&mut self, b: [f32; 4], color: u32, alpha: f32, dist: impl Fn(f32, f32) -> f32) {
+        let x0 = (b[0].floor() as i32 - 1).max(self.clip[0]);
+        let y0 = (b[1].floor() as i32 - 1).max(self.clip[1]);
+        let x1 = (b[2].ceil() as i32 + 1).min(self.clip[2]);
+        let y1 = (b[3].ceil() as i32 + 1).min(self.clip[3]);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let c = 0.5 - dist(x as f32 + 0.5, y as f32 + 0.5);
+                if c > 0.0 {
+                    self.blend(x, y, color, c.min(1.0) * alpha);
+                }
+            }
+        }
+    }
+
+    pub fn rrect(&mut self, x: f32, y: f32, w: f32, h: f32, r: f32, color: u32, alpha: f32) {
+        if alpha <= 0.003 {
+            return;
+        }
+        let s = self.s;
+        let (hw, hh, r) = (w * s / 2.0, h * s / 2.0, r * s);
+        let (cx, cy) = (x * s + hw, y * s + hh);
+        self.sdf([cx - hw, cy - hh, cx + hw, cy + hh], color, alpha, |px, py| {
+            let (dx, dy) = ((px - cx).abs() - hw + r, (py - cy).abs() - hh + r);
+            if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() - r } else { dx.max(dy) - r }
+        });
+    }
+
+    pub fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: u32, alpha: f32) {
+        let s = self.s;
+        let (ax, ay, bx, by, r) = (a.0 * s, a.1 * s, b.0 * s, b.1 * s, width * s / 2.0);
+        let (vx, vy) = (bx - ax, by - ay);
+        let l2 = (vx * vx + vy * vy).max(1e-6);
+        let bb = [ax.min(bx) - r, ay.min(by) - r, ax.max(bx) + r, ay.max(by) + r];
+        self.sdf(bb, color, alpha, |px, py| {
+            let t = (((px - ax) * vx + (py - ay) * vy) / l2).clamp(0.0, 1.0);
+            let (dx, dy) = (px - ax - vx * t, py - ay - vy * t);
+            (dx * dx + dy * dy).sqrt() - r
+        });
+    }
+
+    pub fn polyline(&mut self, p: &[(f32, f32)], width: f32, color: u32, alpha: f32) {
+        for s in p.windows(2) {
+            self.line(s[0], s[1], width, color, alpha);
+        }
+    }
+
+    pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, color: u32, alpha: f32) {
+        let s = self.s;
+        let (cx, cy, r, hw) = (cx * s, cy * s, r * s, width * s / 2.0);
+        self.sdf([cx - r - hw, cy - r - hw, cx + r + hw, cy + r + hw], color, alpha, |px, py| {
+            (((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - r).abs() - hw
+        });
+    }
+
+    /// Largeur du texte en unités logiques.
+    pub fn measure(&self, t: &str, size: f32, w: Weight) -> f32 {
+        let f = self.fonts.get(w);
+        let sf = f.as_scaled(scale_for(f, size));
+        t.chars().map(|c| special(c).map_or_else(|| sf.h_advance(f.glyph_id(c)), |e| e * size)).sum()
+    }
+
+    /// Dessine à partir de la gauche, `y` étant la ligne de base.
+    pub fn text(&mut self, t: &str, x: f32, y: f32, size: f32, w: Weight, color: u32, alpha: f32) {
+        if alpha <= 0.003 {
+            return;
+        }
+        let fonts = self.fonts;
+        let f = fonts.get(w);
+        let s = self.s;
+        let scale = scale_for(f, size * s);
+        let sf = f.as_scaled(scale);
+        let mut pen = x * s;
+        for c in t.chars() {
+            if let Some(em) = special(c) {
+                let (px, k) = (pen / s, size);
+                let sw = if w == Weight::Regular { 0.078 } else { 0.095 } * k;
+                let p = |u: f32, v: f32| (px + u * k, y - v * k);
+                match c {
+                    '√' => self.polyline(&[p(0.06, 0.3), p(0.17, 0.36), p(0.31, 0.04), p(0.5, 0.74), p(0.7, 0.74)], sw, color, alpha),
+                    'π' => {
+                        self.line(p(0.08, 0.47), p(0.6, 0.47), sw, color, alpha);
+                        self.line(p(0.22, 0.47), p(0.19, 0.04), sw, color, alpha);
+                        self.polyline(&[p(0.45, 0.47), p(0.45, 0.12), p(0.49, 0.045), p(0.57, 0.04)], sw, color, alpha);
+                    }
+                    _ => {}
+                }
+                pen += em * size * s;
+                continue;
+            }
+            let id: GlyphId = f.glyph_id(c);
+            let adv = sf.h_advance(id);
+            if pen + adv * 2.0 >= self.clip[0] as f32 && pen - adv <= self.clip[2] as f32 {
+                let g = Glyph { id, scale, position: point(pen, y * s) };
+                if let Some(o) = f.outline_glyph(g) {
+                    let b = o.px_bounds();
+                    let (ox, oy) = (b.min.x as i32, b.min.y as i32);
+                    let clip = self.clip;
+                    o.draw(|gx, gy, cov| {
+                        let (px, py) = (ox + gx as i32, oy + gy as i32);
+                        if cov > 0.0 && px >= clip[0] && py >= clip[1] && px < clip[2] && py < clip[3] {
+                            self.blend(px, py, color, cov.min(1.0) * alpha);
+                        }
+                    });
+                }
+            }
+            pen += adv;
+        }
+    }
+
+    pub fn text_right(&mut self, t: &str, x: f32, y: f32, size: f32, w: Weight, color: u32, alpha: f32) {
+        self.text(t, x - self.measure(t, size, w), y, size, w, color, alpha);
+    }
+    pub fn text_center(&mut self, t: &str, x: f32, y: f32, size: f32, w: Weight, color: u32, alpha: f32) {
+        self.text(t, x - self.measure(t, size, w) / 2.0, y, size, w, color, alpha);
+    }
+
+    /// Fond : dégradé vertical tramé pour éviter les bandes.
+    pub fn backdrop(&mut self, top: u32, bottom: u32) {
+        for y in 0..self.h {
+            let t = y as f32 / self.h as f32;
+            let row = &mut self.buf[(y * self.w) as usize..][..self.w as usize];
+            let ch = |s: u32| (top >> s & 255) as f32 + ((bottom >> s & 255) as f32 - (top >> s & 255) as f32) * t;
+            let (r, g, b) = (ch(16), ch(8), ch(0));
+            for (x, p) in row.iter_mut().enumerate() {
+                const BAYER: [f32; 16] = [0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.];
+                let d = (BAYER[(y as usize & 3) * 4 + (x & 3)] + 0.5) / 16.0;
+                *p = 0xff00_0000 | ((r + d) as u32) << 16 | ((g + d) as u32) << 8 | (b + d) as u32;
+            }
+        }
+    }
+
+    /// Découpe la fenêtre en rectangle arrondi (alpha prémultiplié) et pose un liseré.
+    pub fn finish(&mut self, radius: f32, border: u32, alpha: f32) {
+        let (w, h, r) = (self.w as f32, self.h as f32, radius * self.s);
+        let bw = self.s.max(1.0);
+        for y in 0..self.h {
+            let edge_row = (y as f32) < r || (y as f32) >= h - r;
+            let mut x = 0;
+            while x < self.w {
+                if (x as f32) > r && (x as f32) < w - r && (y as f32) > bw + 1.0 && (y as f32) < h - bw - 2.0 || !edge_row && x as f32 > bw + 1.0 && (x as f32) < w - bw - 2.0 {
+                    x = (w - if edge_row { r } else { bw + 2.0 }) as i32;
+                    if (x as f32) < w - if edge_row { r } else { bw + 2.0 } {
+                        x += 1;
+                    }
+                }
+                let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+                let (dx, dy) = ((px - w / 2.0).abs() - w / 2.0 + r, (py - h / 2.0).abs() - h / 2.0 + r);
+                let d = if dx > 0.0 && dy > 0.0 { (dx * dx + dy * dy).sqrt() - r } else { dx.max(dy) - r };
+                let line = ((d + bw + 0.5).clamp(0.0, 1.0)) * alpha;
+                if line > 0.0 {
+                    self.blend(x, y, border, line);
+                }
+                let cov = (0.5 - d).clamp(0.0, 1.0);
+                if cov < 1.0 {
+                    let i = (y * self.w + x) as usize;
+                    let p = self.buf[i];
+                    let m = |s: u32| ((p >> s & 255) as f32 * cov + 0.5) as u32;
+                    self.buf[i] = ((255.0 * cov + 0.5) as u32) << 24 | m(16) << 16 | m(8) << 8 | m(0);
+                }
+                x += 1;
+            }
+        }
+    }
+}

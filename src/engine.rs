@@ -1,0 +1,741 @@
+//! Moteur de calcul. Décimal exact sur 28 chiffres, bascule en f64 si le nombre sort de cette plage.
+use rust_decimal::prelude::*;
+
+/// Marque la place du dernier résultat dans une expression.
+pub const ANS: char = 'A';
+const MAX_LEN: usize = 120;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Val {
+    D(Decimal),
+    F(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Error {
+    Syntax,
+    DivZero,
+    Domain,
+    TooBig,
+}
+
+impl Error {
+    pub fn message(self) -> &'static str {
+        match self {
+            Error::Syntax => "Calcul incomplet",
+            Error::DivZero => "Division par zéro impossible",
+            Error::Domain => "Pas de résultat réel",
+            Error::TooBig => "Nombre trop grand",
+        }
+    }
+}
+
+type Res = Result<Val, Error>;
+
+fn pi() -> Decimal {
+    Decimal::from_i128_with_scale(3_141_592_653_589_793_238_462_643_383, 27)
+}
+
+impl Val {
+    pub fn f(self) -> f64 {
+        match self {
+            Val::D(d) => d.to_string().parse().unwrap_or(0.0),
+            Val::F(f) => f,
+        }
+    }
+    fn is_zero(self) -> bool {
+        match self {
+            Val::D(d) => d.is_zero(),
+            Val::F(f) => f == 0.0,
+        }
+    }
+    fn neg(self) -> Val {
+        match self {
+            Val::D(d) => Val::D(-d),
+            Val::F(f) => Val::F(-f),
+        }
+    }
+}
+
+fn float(f: f64) -> Res {
+    if f.is_nan() {
+        Err(Error::Domain)
+    } else if f.is_infinite() {
+        Err(Error::TooBig)
+    } else {
+        Ok(Val::F(f))
+    }
+}
+
+/// Garde un résultat décimal seulement s'il reste assez de chiffres significatifs.
+fn precise(d: Decimal) -> bool {
+    d.abs() >= Decimal::new(1, 10)
+}
+
+fn add(a: Val, b: Val) -> Res {
+    if let (Val::D(x), Val::D(y)) = (a, b) {
+        if let Some(r) = x.checked_add(y) {
+            // Un reste 22 ordres de grandeur sous les termes vient d'un arrondi.
+            let floor = x.abs().max(y.abs()).checked_mul(Decimal::new(1, 22));
+            if floor.is_some_and(|f| r.abs() <= f && !f.is_zero()) {
+                return Ok(Val::D(Decimal::ZERO));
+            }
+            return Ok(Val::D(r));
+        }
+    }
+    let (x, y) = (a.f(), b.f());
+    let r = x + y;
+    if r.abs() < x.abs().max(y.abs()) * 1e-15 {
+        return Ok(Val::F(0.0));
+    }
+    float(r)
+}
+
+fn mul(a: Val, b: Val) -> Res {
+    if a.is_zero() || b.is_zero() {
+        return Ok(Val::D(Decimal::ZERO));
+    }
+    if let (Val::D(x), Val::D(y)) = (a, b) {
+        if let Some(r) = x.checked_mul(y).filter(|r| precise(*r)) {
+            return Ok(Val::D(r));
+        }
+    }
+    float(a.f() * b.f())
+}
+
+fn div(a: Val, b: Val) -> Res {
+    if b.is_zero() {
+        return Err(Error::DivZero);
+    }
+    if a.is_zero() {
+        return Ok(Val::D(Decimal::ZERO));
+    }
+    if let (Val::D(x), Val::D(y)) = (a, b) {
+        if let Some(r) = x.checked_div(y).filter(|r| precise(*r)) {
+            return Ok(Val::D(r));
+        }
+    }
+    float(a.f() / b.f())
+}
+
+fn sqrt(v: Val) -> Res {
+    if v.is_zero() {
+        return Ok(Val::D(Decimal::ZERO));
+    }
+    if v.f() < 0.0 {
+        return Err(Error::Domain);
+    }
+    if let Val::D(n) = v {
+        if let Some(mut x) = Decimal::from_f64_retain(v.f().sqrt()).filter(|x| precise(*x)) {
+            let half = Decimal::new(5, 1);
+            for _ in 0..3 {
+                match n.checked_div(x).and_then(|q| q.checked_add(x)).and_then(|s| s.checked_mul(half)) {
+                    Some(next) => x = next,
+                    None => return float(v.f().sqrt()),
+                }
+            }
+            // Retrouve la racine exacte quand elle existe.
+            let r = x.round_dp(14);
+            if r.checked_mul(r) == Some(n) {
+                x = r;
+            }
+            return Ok(Val::D(x.normalize()));
+        }
+    }
+    float(v.f().sqrt())
+}
+
+fn pow(a: Val, b: Val) -> Res {
+    if b.is_zero() {
+        return Ok(Val::D(Decimal::ONE));
+    }
+    if a.is_zero() {
+        return if b.f() < 0.0 { Err(Error::DivZero) } else { Ok(a) };
+    }
+    if let (Val::D(_), Val::D(e)) = (a, b) {
+        if e == Decimal::new(5, 1) {
+            return sqrt(a);
+        }
+        if e.fract().is_zero() && e.abs() <= Decimal::from(1000) {
+            let mut n = e.abs().to_u32().unwrap_or(0);
+            let (mut base, mut acc) = (a, Val::D(Decimal::ONE));
+            while n > 0 {
+                if n & 1 == 1 {
+                    acc = mul(acc, base)?;
+                }
+                n >>= 1;
+                if n > 0 {
+                    base = mul(base, base)?;
+                }
+            }
+            return if e.is_sign_negative() { div(Val::D(Decimal::ONE), acc) } else { Ok(acc) };
+        }
+    }
+    float(a.f().powf(b.f()))
+}
+
+struct Parser<'a> {
+    s: &'a [char],
+    i: usize,
+    ans: Val,
+}
+
+impl Parser<'_> {
+    fn peek(&self) -> Option<char> {
+        self.s.get(self.i).copied()
+    }
+    fn eat(&mut self, c: char) -> bool {
+        let ok = self.peek() == Some(c);
+        self.i += ok as usize;
+        ok
+    }
+
+    fn expr(&mut self) -> Res {
+        let (mut left, _) = self.term()?;
+        while let Some(op @ ('+' | '−')) = self.peek() {
+            self.i += 1;
+            let (mut right, percent) = self.term()?;
+            // 200 + 10 % vaut 220, comme sur une calculatrice de bureau.
+            if percent {
+                right = mul(left, right)?;
+            }
+            left = add(left, if op == '−' { right.neg() } else { right })?;
+        }
+        Ok(left)
+    }
+
+    fn term(&mut self) -> Result<(Val, bool), Error> {
+        let (mut left, mut percent) = self.unary()?;
+        loop {
+            match self.peek() {
+                Some('×') => {
+                    self.i += 1;
+                    left = mul(left, self.unary()?.0)?;
+                }
+                Some('÷') => {
+                    self.i += 1;
+                    left = div(left, self.unary()?.0)?;
+                }
+                Some(c) if c.is_ascii_digit() || matches!(c, '(' | '√' | 'π' | ANS) => {
+                    left = mul(left, self.unary()?.0)?;
+                }
+                _ => return Ok((left, percent)),
+            }
+            percent = false;
+        }
+    }
+
+    fn unary(&mut self) -> Result<(Val, bool), Error> {
+        if self.eat('−') {
+            let (v, p) = self.unary()?;
+            return Ok((v.neg(), p));
+        }
+        self.power()
+    }
+
+    fn power(&mut self) -> Result<(Val, bool), Error> {
+        let (base, percent) = self.postfix()?;
+        if self.eat('^') {
+            let (e, _) = self.unary()?;
+            return Ok((pow(base, e)?, false));
+        }
+        Ok((base, percent))
+    }
+
+    fn postfix(&mut self) -> Result<(Val, bool), Error> {
+        let mut v = self.primary()?;
+        let mut percent = false;
+        loop {
+            if self.eat('²') {
+                v = mul(v, v)?;
+                percent = false;
+            } else if self.eat('%') {
+                v = div(v, Val::D(Decimal::ONE_HUNDRED))?;
+                percent = true;
+            } else {
+                return Ok((v, percent));
+            }
+        }
+    }
+
+    fn primary(&mut self) -> Res {
+        match self.peek() {
+            Some('(') => {
+                self.i += 1;
+                let v = self.expr()?;
+                self.eat(')');
+                Ok(v)
+            }
+            Some('√') => {
+                self.i += 1;
+                let v = if self.peek() == Some('−') { self.unary()?.0 } else { self.primary()? };
+                sqrt(v)
+            }
+            Some('π') => {
+                self.i += 1;
+                Ok(Val::D(pi()))
+            }
+            Some(ANS) => {
+                self.i += 1;
+                Ok(self.ans)
+            }
+            Some(c) if c.is_ascii_digit() || c == ',' => {
+                let start = self.i;
+                while self.peek().is_some_and(|c| c.is_ascii_digit() || c == ',') {
+                    self.i += 1;
+                }
+                let t: String = self.s[start..self.i].iter().map(|&c| if c == ',' { '.' } else { c }).collect();
+                let t = if t.starts_with('.') { format!("0{t}") } else { t };
+                let t = t.trim_end_matches('.');
+                match Decimal::from_str(t) {
+                    Ok(d) if t.bytes().filter(u8::is_ascii_digit).count() <= 28 => Ok(Val::D(d)),
+                    _ => float(t.parse().map_err(|_| Error::Syntax)?),
+                }
+            }
+            _ => Err(Error::Syntax),
+        }
+    }
+}
+
+/// Calcule l'expression. Les parenthèses ouvertes et l'opérateur final en trop sont tolérés.
+pub fn eval(expr: &[char], ans: Val) -> Res {
+    let mut end = expr.len();
+    while end > 0 && matches!(expr[end - 1], '+' | '−' | '×' | '÷' | '^' | '(' | '√') {
+        end -= 1;
+    }
+    let mut p = Parser { s: &expr[..end], i: 0, ans };
+    let v = p.expr()?;
+    if p.i == end { Ok(v) } else { Err(Error::Syntax) }
+}
+
+/// Texte brut d'un résultat, avec virgule et sans séparateur de milliers.
+pub fn plain(v: Val) -> String {
+    let abs = v.f().abs();
+    if v.is_zero() {
+        return "0".into();
+    }
+    let too_big = match v {
+        Val::D(d) => d.abs() >= Decimal::from(10_000_000_000_000_000u64),
+        Val::F(_) => abs >= 1e16,
+    };
+    if too_big || abs < 1e-9 {
+        let s = format!("{:.11e}", v.f());
+        let (m, e) = s.split_once('e').unwrap_or((&s, "0"));
+        let m = if m.contains('.') { m.trim_end_matches('0').trim_end_matches('.') } else { m };
+        return format!("{m}E{e}").replace('.', ",").replace('-', "−");
+    }
+    let s = match v {
+        Val::D(d) => d.round_sf(16).unwrap_or(d).normalize().to_string(),
+        Val::F(f) => {
+            let dp = (14 - abs.log10().floor() as i32).max(0) as usize;
+            let s = format!("{f:.dp$}");
+            if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
+        }
+    };
+    s.replace('.', ",").replace('-', "−")
+}
+
+/// Ajoute une espace fine tous les trois chiffres de la partie entière.
+fn group(num: &str, out: &mut String) {
+    let int_len = num.find([',', 'E']).unwrap_or(num.len());
+    for (i, c) in num[..int_len].chars().enumerate() {
+        if i > 0 && (int_len - i) % 3 == 0 {
+            out.push('\u{202f}');
+        }
+        out.push(c);
+    }
+    out.push_str(&num[int_len..]);
+}
+
+pub fn format(v: Val) -> String {
+    let s = plain(v);
+    let mut out = String::new();
+    let digits = match s.strip_prefix('−') {
+        Some(rest) => {
+            out.push('−');
+            rest
+        }
+        None => &s,
+    };
+    group(digits, &mut out);
+    out
+}
+
+fn is_operand_end(c: char) -> bool {
+    c.is_ascii_digit() || matches!(c, ',' | ')' | '%' | '²' | 'π' | ANS)
+}
+
+pub fn pretty(expr: &[char], ans: Val) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < expr.len() {
+        let c = expr[i];
+        if c.is_ascii_digit() || c == ',' {
+            let start = i;
+            while i < expr.len() && (expr[i].is_ascii_digit() || expr[i] == ',') {
+                i += 1;
+            }
+            let n: String = expr[start..i].iter().collect();
+            group(&n, &mut out);
+            continue;
+        }
+        let binary = matches!(c, '+' | '×' | '÷') || (c == '−' && i > 0 && is_operand_end(expr[i - 1]));
+        if binary {
+            out.push('\u{2009}');
+            out.push(c);
+            out.push('\u{2009}');
+        } else if c == ANS {
+            out.push_str(&format(ans));
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Expression en cours de saisie.
+pub struct Editor {
+    pub expr: Vec<char>,
+    pub ans: Val,
+    /// Vrai juste après « = ».
+    pub done: bool,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Self { expr: Vec::with_capacity(MAX_LEN + 4), ans: Val::D(Decimal::ZERO), done: false }
+    }
+}
+
+impl Editor {
+    fn last(&self) -> Option<char> {
+        self.expr.last().copied()
+    }
+    fn after_operand(&self) -> bool {
+        self.last().is_some_and(is_operand_end)
+    }
+    pub fn open_parens(&self) -> i32 {
+        self.expr.iter().fold(0, |n, c| n + (*c == '(') as i32 - (*c == ')') as i32)
+    }
+    fn number_start(&self) -> usize {
+        let tail = self.expr.iter().rev().take_while(|c| c.is_ascii_digit() || **c == ',').count();
+        self.expr.len() - tail
+    }
+    pub fn clear(&mut self) {
+        self.expr.clear();
+        self.done = false;
+    }
+
+    /// Insère un symbole si la syntaxe le permet. Renvoie faux si la frappe est ignorée.
+    pub fn push(&mut self, c: char) -> bool {
+        let starts_value = c.is_ascii_digit() || matches!(c, ',' | 'π' | '√' | '(');
+        if self.done {
+            if starts_value {
+                self.expr.clear();
+            }
+            self.done = false;
+        }
+        if self.expr.len() >= MAX_LEN {
+            return false;
+        }
+        match c {
+            '0'..='9' => {
+                if self.last().is_some_and(|l| matches!(l, ')' | '%' | '²' | 'π' | ANS)) {
+                    self.expr.push('×');
+                }
+                let start = self.number_start();
+                if self.expr[start..] == ['0'] {
+                    self.expr.pop();
+                }
+                if self.expr.len() - start >= 28 {
+                    return false;
+                }
+            }
+            ',' => {
+                let start = self.number_start();
+                if self.expr[start..].contains(&',') {
+                    return false;
+                }
+                if start == self.expr.len() {
+                    if self.after_operand() {
+                        self.expr.push('×');
+                    }
+                    self.expr.push('0');
+                }
+            }
+            'π' | '√' | '(' => {
+                if self.after_operand() {
+                    self.expr.push('×');
+                }
+            }
+            ')' => {
+                if self.open_parens() <= 0 || !self.after_operand() {
+                    return false;
+                }
+            }
+            '²' | '%' => {
+                if !self.after_operand() {
+                    return false;
+                }
+            }
+            '−' => {
+                // Signe négatif permis après ×, ÷, ^, √ et (.
+                match self.last() {
+                    Some('−') => return false,
+                    Some('+') => {
+                        self.expr.pop();
+                    }
+                    _ => {}
+                }
+            }
+            '+' | '×' | '÷' | '^' => {
+                while self.last().is_some_and(|l| matches!(l, '+' | '−' | '×' | '÷' | '^')) {
+                    self.expr.pop();
+                }
+                if self.expr.is_empty() {
+                    self.expr.push('0');
+                } else if !self.after_operand() {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+        self.expr.push(c);
+        true
+    }
+
+    /// Touche « ( ) » : ouvre ou ferme selon le contexte.
+    pub fn paren(&mut self) {
+        let close = !self.done && self.open_parens() > 0 && self.after_operand();
+        self.push(if close { ')' } else { '(' });
+    }
+
+    pub fn backspace(&mut self) {
+        if self.last() == Some(ANS) {
+            let t = plain(self.ans);
+            self.expr.pop();
+            if !t.contains('E') {
+                self.expr.extend(t.chars());
+            }
+        }
+        self.done = false;
+        self.expr.pop();
+        if self.expr == ['−'] {
+            self.expr.clear();
+        }
+    }
+
+    /// Change le signe du dernier nombre.
+    pub fn sign(&mut self) {
+        self.done = false;
+        if !self.after_operand() {
+            match self.last() {
+                Some('−') if self.expr.len() < 2 || !is_operand_end(self.expr[self.expr.len() - 2]) => {
+                    self.expr.pop();
+                }
+                None | Some('×' | '÷' | '^' | '(' | '√') => self.expr.push('−'),
+                _ => {}
+            }
+            return;
+        }
+        let mut i = self.expr.len();
+        while i > 0 && matches!(self.expr[i - 1], '%' | '²') {
+            i -= 1;
+        }
+        if i > 0 && self.expr[i - 1] == ')' {
+            let mut depth = 0;
+            while i > 0 {
+                i -= 1;
+                depth += (self.expr[i] == ')') as i32 - (self.expr[i] == '(') as i32;
+                if depth == 0 {
+                    break;
+                }
+            }
+        } else if i > 0 && matches!(self.expr[i - 1], 'π' | ANS) {
+            i -= 1;
+        } else {
+            while i > 0 && (self.expr[i - 1].is_ascii_digit() || self.expr[i - 1] == ',') {
+                i -= 1;
+            }
+        }
+        while i > 0 && self.expr[i - 1] == '√' {
+            i -= 1;
+        }
+        match i.checked_sub(1).map(|p| self.expr[p]) {
+            Some('+') => self.expr[i - 1] = '−',
+            Some('−') if i >= 2 && is_operand_end(self.expr[i - 2]) => self.expr[i - 1] = '+',
+            Some('−') => {
+                self.expr.remove(i - 1);
+            }
+            _ => self.expr.insert(i, '−'),
+        }
+    }
+
+    pub fn preview(&self) -> Option<Val> {
+        let trivial = self.expr.iter().all(|c| c.is_ascii_digit() || matches!(*c, ',' | ANS));
+        if self.done || trivial {
+            return None;
+        }
+        eval(&self.expr, self.ans).ok()
+    }
+
+    pub fn equals(&mut self) -> Result<Option<(String, Val)>, Error> {
+        if self.expr.is_empty() || self.done {
+            return Ok(None);
+        }
+        let v = eval(&self.expr, self.ans)?;
+        let text = pretty(&self.expr, self.ans);
+        self.set_result(v);
+        Ok(Some((text, v)))
+    }
+
+    pub fn set_result(&mut self, v: Val) {
+        self.ans = v;
+        self.expr.clear();
+        self.expr.push(ANS);
+        self.done = true;
+    }
+
+    /// Reprend un ancien résultat à la place du nombre en cours.
+    pub fn recall(&mut self, v: Val) {
+        if self.done || self.expr.is_empty() || self.expr.contains(&ANS) {
+            self.set_result(v);
+            return;
+        }
+        if self.after_operand() {
+            self.push('×');
+        }
+        self.ans = v;
+        self.expr.push(ANS);
+    }
+
+    pub fn paste(&mut self, text: &str) {
+        let decimal = text.rfind([',', '.']).map(|i| text.as_bytes()[i] as char);
+        let both = text.contains(',') && text.contains('.');
+        for c in text.chars().take(MAX_LEN * 2) {
+            match c {
+                ',' | '.' if both && Some(c) != decimal => {}
+                _ => {
+                    if let Some(k) = map_char(c) {
+                        self.push(k);
+                    }
+                }
+            }
+        }
+    }
+}
+
+pub fn map_char(c: char) -> Option<char> {
+    Some(match c {
+        '0'..='9' | '+' | '(' | ')' | '%' | '^' | '²' | 'π' | '√' | '×' | '÷' | '−' => c,
+        ',' | '.' => ',',
+        '-' | '–' => '−',
+        '*' | 'x' | 'X' => '×',
+        '/' | ':' => '÷',
+        'p' | 'P' => 'π',
+        'r' | 'R' => '√',
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn calc(s: &str) -> String {
+        let e: Vec<char> = s.chars().map(|c| map_char(c).unwrap()).collect();
+        match eval(&e, Val::D(Decimal::ZERO)) {
+            Ok(v) => plain(v),
+            Err(e) => format!("{e:?}"),
+        }
+    }
+    fn keys(ed: &mut Editor, s: &str) {
+        for c in s.chars() {
+            match c {
+                '=' => {
+                    ed.equals().unwrap();
+                }
+                '<' => ed.backspace(),
+                's' => ed.sign(),
+                'o' => ed.paren(),
+                c => {
+                    ed.push(map_char(c).unwrap());
+                }
+            }
+        }
+    }
+    fn typed(s: &str) -> String {
+        let mut ed = Editor::default();
+        keys(&mut ed, s);
+        pretty(&ed.expr, ed.ans).replace(['\u{2009}', '\u{202f}'], "")
+    }
+
+    #[test]
+    fn calculs() {
+        for (e, r) in [
+            ("0.1+0.2", "0,3"), ("0.3-0.1-0.2", "0"), ("2+3*4", "14"), ("(2+3)*4", "20"),
+            ("10/4", "2,5"), ("1/3", "0,3333333333333333"), ("2/3", "0,6666666666666667"),
+            ("1/3*3", "1"), ("1/3*3-1", "0"), ("2^10", "1024"), ("2^3^2", "512"), ("-2^2", "−4"),
+            ("-2²", "−4"), ("(-2)²", "4"), ("2^-1", "0,5"), ("√16", "4"), ("√2²", "2"), ("√2*√2-2", "0"),
+            ("√√16", "2"), ("√0.25", "0,5"), ("√-4", "Domain"), ("200+10%", "220"), ("200-10%", "180"),
+            ("200*10%", "20"), ("50%", "0,5"), ("100+5%*2", "100,1"), ("2π", "6,283185307179586"),
+            ("2(3+4)", "14"), ("(2+3)(4)", "20"), ("(2+3", "5"), ("5+", "5"), ("5/0", "DivZero"),
+            ("0^-1", "DivZero"), ("9999999999999999+0", "9999999999999999"), ("5*-3", "−15"),
+            ("99999999999*99999999999", "9,9999999998E21"), ("10^400", "TooBig"), ("10^30/10^28", "100"),
+            ("0.00000001*0.00000001", "1E−16"), ("2^0.5", "1,414213562373095"), ("8^(1/3)", "2"),
+            ("1e", "?"), ("0/5", "0"), ("19.99*3", "59,97"), ("1000000/7", "142857,1428571429"),
+            ("()", "Syntax"), ("(-8)^(1/3)", "Domain"), ("1-0.9", "0,1"), ("4.35*100", "435"),
+        ] {
+            if r != "?" {
+                assert_eq!(calc(e), r, "{e}");
+            }
+        }
+    }
+
+    #[test]
+    fn saisie() {
+        for (k, r) in [
+            ("007", "7"), ("1..5", "1,5"), (".5", "0,5"), ("5+-3", "5−3"), ("5*-3", "5×−3"), ("5*-+3", "5+3"),
+            ("5+*3", "5×3"), ("+5", "0+5"), ("5s", "−5"), ("5ss", "5"), ("5+3s", "5−3"), ("5-3s", "5+3"),
+            ("5*3s", "5×−3"), ("5*3ss", "5×3"), ("(5+3)s", "−(5+3)"), ("o5+3o", "(5+3)"), ("1/3=*3=", "1"),
+            ("2+3=4", "4"), ("2+3=+4", "5+4"), ("12+30=<", "4"), ("2(3)", "2×(3)"), ("5)", "5"), ("12<<", ""),
+            ("s5", "−5"), ("5=s", "−5"), ("√9s", "−√9"), ("%", ""), ("0-5=+1=", "−4"),
+        ] {
+            assert_eq!(typed(k), r, "{k}");
+        }
+    }
+
+    #[test]
+    fn affichage() {
+        let e: Vec<char> = "1234567,8901−12".chars().collect();
+        assert_eq!(pretty(&e, Val::F(0.0)), "1\u{202f}234\u{202f}567,8901\u{2009}−\u{2009}12");
+        assert_eq!(format(Val::D(Decimal::new(-1234567, 2))), "−12\u{202f}345,67");
+        assert_eq!(format(Val::D(Decimal::from(100))), "100");
+        let mut ed = Editor::default();
+        ed.paste("1.234,56 €");
+        assert_eq!(ed.expr.iter().collect::<String>(), "1234,56");
+    }
+
+    /// Des frappes au hasard ne doivent jamais faire planter le programme.
+    #[test]
+    fn robustesse() {
+        let mut seed = 42u64;
+        let mut ed = Editor::default();
+        for _ in 0..400_000 {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            match (seed >> 33) % 28 {
+                n @ 0..=9 => { ed.push((b'0' + n as u8) as char); }
+                n @ 10..=20 => { ed.push([',', '+', '−', '×', '÷', '^', '²', '%', 'π', '√', ')'][n as usize - 10]); }
+                21 => ed.paren(),
+                22 => ed.sign(),
+                23 | 24 => ed.backspace(),
+                25 => { if ed.equals().is_err() { ed.clear() } }
+                26 => { let a = ed.ans; ed.recall(a) }
+                _ => { if seed >> 60 == 0 { ed.clear() } }
+            }
+            ed.preview();
+            pretty(&ed.expr, ed.ans);
+        }
+    }
+}

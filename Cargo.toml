@@ -1,0 +1,49 @@
+[package]
+name = "calco"
+version = "1.1.0"
+edition = "2021"
+description = "Calculatrice Windows native et légère"
+license = "MIT"
+repository = "https://github.com/Lucas12346548/Calco"
+
+[build-dependencies]
+embed-resource = "3"
+
+[dev-dependencies]
+png = "0.17"
+
+[lib]
+name = "calco_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "calco"
+path = "src/main.rs"
+
+# Programme séparé : le réseau ne prend jamais de RAM dans la calculatrice.
+[[bin]]
+name = "calco-maj"
+path = "src/maj.rs"
+
+[features]
+# Essai de la mise à jour avec un serveur local. Jamais publié.
+e2e = []
+
+[dependencies]
+ab_glyph = { version = "0.2", default-features = false, features = ["std"] }
+rust_decimal = { version = "1", default-features = false, features = ["std"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_LibraryLoader",
+  "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Threading",
+  "Win32_UI_WindowsAndMessaging", "Win32_System_Registry",
+  "Win32_Networking_WinHttp", "Win32_Security_Cryptography", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse",
+] }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

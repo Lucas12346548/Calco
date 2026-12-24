@@ -1,0 +1,94 @@
+# Compile Calco à chaque envoi, l'essaie sur Windows, puis publie la version si son numéro est nouveau.
+name: Publier
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'installer/**', 'assets/**', 'essais/**', 'build.rs', 'build-linux.sh', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    env:
+      # Version de Rust avec laquelle Calco est testé.
+      RUST: 1.97.0
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils de compilation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64 nsis
+          rustup toolchain install "$RUST" --profile minimal --target x86_64-pc-windows-gnu --no-self-update
+          rustup default "$RUST"
+      - name: Tester les calculs
+        run: cargo test --release --locked --lib
+      - name: Compiler
+        run: |
+          ./build-linux.sh
+          # Programme d'essai : il parle à un serveur local. Il n'est jamais publié.
+          mkdir essai
+          cargo build --release --locked --target x86_64-pc-windows-gnu --features e2e --bin calco-maj --target-dir target-essai
+          cp target-essai/x86_64-pc-windows-gnu/release/calco-maj.exe essai/Calco-maj.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calco
+          path: dist/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: essai
+          path: essai/
+          if-no-files-found: error
+
+  essai:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: calco
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: essai
+          path: essai
+      - name: Installation, RAM et mise à jour
+        shell: pwsh
+        run: ./essais/windows.ps1
+
+  publier:
+    needs: [compiler, essai]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: calco
+          path: dist
+      - name: Publier si la version est nouvelle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée."
+            exit 0
+          fi
+          # Les notes sont la partie "## Version X" de CHANGEMENTS.md
+          awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "Il manque la partie \"## Version $version\" dans CHANGEMENTS.md."
+            exit 1
+          fi
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Calco $version" --notes-file notes.md \
+            "dist/Calco-$version-Installateur.exe" \
+            "dist/Calco-$version-sans-installation.exe" \
+            "dist/calco-update.txt#Fiche de la mise à jour automatique"
