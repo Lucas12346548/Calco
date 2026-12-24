@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Envoie les programmes d'une version à VirusTotal, attend les résultats, puis écrit le badge, la carte et les notes.
 
-Usage : virustotal.py [--zero] VERSION DOSSIER_SORTIE fichier.exe [fichier.exe ...]
-Avec --zero, une seule détection suffit pour échouer.
+Usage : virustotal.py VERSION DOSSIER_SORTIE fichier.exe [fichier.exe ...]
 La clé vient de la variable VT_API_KEY (secret du dépôt GitHub). Elle n'est jamais affichée.
 """
 import datetime
@@ -97,26 +96,28 @@ def carte(version, resultats, date):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if a != "--zero"]
-    version, sortie, *noms = args
+    # --bloquer : une seule détection fait échouer le flux, la version ne sort pas.
+    bloquer = "--bloquer" in sys.argv
+    version, sortie, *noms = [a for a in sys.argv[1:] if a != "--bloquer"]
     sortie = pathlib.Path(sortie)
     sortie.mkdir(parents=True, exist_ok=True)
-    fichiers = sorted(map(pathlib.Path, noms), key=lambda f: ("Installateur" not in f.name, "sans-installation" not in f.name))
+    fichiers = sorted(map(pathlib.Path, noms), key=lambda f: "Installateur" not in f.name)
     # Tous les envois d'abord : VirusTotal travaille en parallèle.
     envois = [(f, envoyer(f)) for f in fichiers]
-    resultats, detail = [], []
+    resultats, trouves = [], []
     for f, identifiant in envois:
         print(f"Analyse de {f.name}")
         a = attendre(identifiant)
         s = a["stats"]
         n = s.get("malicious", 0) + s.get("suspicious", 0)
         total = n + s.get("undetected", 0) + s.get("harmless", 0)
-        if not total:
-            sys.exit("::error::VirusTotal n'a renvoyé aucun résultat.")
+        # En dessous de 40, VirusTotal n'a pas fini son travail : on ne conclut rien.
+        if total < 40:
+            sys.exit(f"::error::VirusTotal n'a que {total} résultats pour {f.name} : relance le flux.")
         for moteur, d in sorted(a.get("results", {}).items()):
             if d.get("category") in ("malicious", "suspicious"):
                 print(f"  {moteur} : {d.get('result')}")
-                detail.append(f"| {f.name} | {moteur} | {d.get('result')} |")
+                trouves.append(f"{f.name} : {moteur} ({d.get('result')})")
         sha = hashlib.sha256(f.read_bytes()).hexdigest()
         resultats.append({
             "fichier": f.name, "n": n, "total": total,
@@ -127,6 +128,8 @@ def main():
 
     j = datetime.datetime.now(datetime.timezone.utc)
     date = f"{'1er' if j.day == 1 else j.day} {MOIS[j.month - 1]} {j.year}"
+    # La carte montre le moins bon résultat.
+    resultats.sort(key=lambda x: -x["n"])
     r = resultats[0]
     (sortie / "carte.svg").write_text(carte(version, resultats, date), encoding="utf-8")
     (sortie / "badge.json").write_text(json.dumps({
@@ -140,13 +143,8 @@ def main():
     if os.environ.get("GITHUB_OUTPUT"):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as g:
             g.write(f"url={r['url']}\n")
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as g:
-            g.write("\n".join(notes) + "\n\n")
-            if detail:
-                g.write("\n".join(["| Fichier | Antivirus | Nom donné |", "| --- | --- | --- |", *detail]) + "\n")
-    if "--zero" in sys.argv and any(x["n"] for x in resultats):
-        sys.exit("::error::Des antivirus signalent cette version : elle n'est pas publiée.")
+    if bloquer and trouves:
+        sys.exit(f"::error::Version {version} non publiée : {' ; '.join(trouves)}")
 
 
 if __name__ == "__main__":

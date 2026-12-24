@@ -1,37 +1,16 @@
-# Compile Calco, l'essaie sur Windows, le fait analyser par VirusTotal, puis le publie.
-# Une version signalée par un seul antivirus n'est pas publiée.
+# Compile Calco à chaque envoi, l'essaie sur Windows, puis publie la version si son numéro est nouveau.
 name: Publier
 
 on:
   push:
     branches: [main]
     paths: ['src/**', 'installer/**', 'assets/**', 'essais/**', 'build.rs', 'compiler.ps1', 'Cargo.toml', 'Cargo.lock', '.github/virustotal.py', '.github/workflows/publier.yml']
-  # À la main : sur une autre branche que main, tout est fait sauf la publication.
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  version:
-    runs-on: ubuntu-latest
-    outputs:
-      numero: ${{ steps.lire.outputs.numero }}
-      nouvelle: ${{ steps.lire.outputs.nouvelle }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: lire
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          echo "numero=$version" >> "$GITHUB_OUTPUT"
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "La version $version est déjà publiée."
-          else
-            echo "nouvelle=oui" >> "$GITHUB_OUTPUT"
-          fi
-
   compiler:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -85,46 +64,41 @@ jobs:
         shell: pwsh
         run: ./essais/windows.ps1
 
-  virustotal:
-    needs: [version, essai]
-    if: needs.version.outputs.nouvelle == 'oui'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+  # La version est-elle nouvelle ? Sinon rien à analyser ni à publier.
+  nouvelle:
+    runs-on: ubuntu-24.04
     outputs:
-      url: ${{ steps.scan.outputs.url }}
+      version: ${{ steps.v.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: calco
-          path: dist
-      - name: Exiger 0 détection
-        id: scan
+      - id: v
         env:
-          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$VT_API_KEY" ]; then echo "::error::Secret VT_API_KEY absent : rien n'est publié."; exit 1; fi
-          V="${{ needs.version.outputs.numero }}"
-          python3 .github/virustotal.py --zero "$V" resultat "dist/Calco-$V-Installateur.exe" "dist/Calco-$V-sans-installation.exe" dist/Calco-maj.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: virustotal
-          path: resultat/
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée."
+            exit 0
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
-  publier:
-    needs: [version, virustotal]
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+  # Aucune version ne sort avec une détection sur VirusTotal.
+  virustotal:
+    needs: [nouvelle, compiler, essai]
+    if: needs.nouvelle.outputs.version != ''
     permissions:
       contents: write
-    # Affiche le rapport dans "Deployments", à droite du dépôt.
-    environment:
-      name: VirusTotal
-      url: ${{ needs.virustotal.outputs.url }}
-    env:
-      GH_TOKEN: ${{ github.token }}
-      VERSION: ${{ needs.version.outputs.numero }}
-      TAG: v${{ needs.version.outputs.numero }}
+    uses: ./.github/workflows/virustotal.yml
+    with:
+      version: ${{ needs.nouvelle.outputs.version }}
+    secrets:
+      VT_API_KEY: ${{ secrets.VT_API_KEY }}
+
+  publier:
+    needs: [compiler, essai, virustotal]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -135,18 +109,25 @@ jobs:
         with:
           name: virustotal
           path: resultat
-      - name: Publier
+      - name: Publier si la version est nouvelle
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # Les notes sont la partie "## Version X" de CHANGEMENTS.md, puis le résultat VirusTotal.
-          awk -v titre="## Version $VERSION" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée."
+            exit 0
+          fi
+          # Les notes sont la partie "## Version X" de CHANGEMENTS.md
+          awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
           if ! grep -q '[^[:space:]]' notes.md; then
-            echo "Il manque la partie \"## Version $VERSION\" dans CHANGEMENTS.md."
+            echo "Il manque la partie \"## Version $version\" dans CHANGEMENTS.md."
             exit 1
           fi
           printf '\n' >> notes.md
           cat resultat/notes.md >> notes.md
-          gh release create "$TAG" --target "$GITHUB_SHA" --title "Calco $VERSION" --notes-file notes.md \
-            "dist/Calco-$VERSION-Installateur.exe" \
-            "dist/Calco-$VERSION-sans-installation.exe" \
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Calco $version" --notes-file notes.md \
+            "dist/Calco-$version-Installateur.exe" \
+            "dist/Calco-$version-sans-installation.exe" \
             "dist/calco-update.txt#Fiche de la mise à jour automatique"
-          sh .github/carte.sh resultat
+          sh .github/carte.sh resultat "v$version"
