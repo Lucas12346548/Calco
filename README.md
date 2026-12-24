@@ -98,6 +98,13 @@ Rien ne s'installe sans ton clic.
 
 ## Mémoire
 
+| Mesure de la version 1.1.0, Windows 64 bits, écran à 100 % | RAM |
+| --- | --- |
+| Pendant les calculs | 1,6 Mo |
+| Au repos, fenêtre ouverte | 0,1 Mo |
+
+Au repos, Calco n'utilise pas le processeur : 0 ms en 5 secondes.
+
 Calco dessine lui même son interface, avec une police de 12 Ko. La recherche de mise à jour tourne dans un petit programme à part, qui se ferme tout de suite.
 
 Avant chaque publication, GitHub installe Calco sur un vrai Windows, lance 40 calculs et mesure la RAM avec le même chiffre que le Gestionnaire des tâches. Si Calco dépasse 5 Mo, la version n'est pas publiée. Les mesures sont dans l'[onglet Actions](https://github.com/Lucas12346548/Calco/actions/workflows/publier.yml).

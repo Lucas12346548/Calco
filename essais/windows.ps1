@@ -52,6 +52,10 @@ $apres = (Get-Process -Id $calco.Id).TotalProcessorTime.TotalMilliseconds
 Write-Host "Processeur au repos : $($apres - $avant) ms en 5 secondes"
 if ($max -ge 5) { throw "Calco dépasse 5 Mo : $max" }
 
+# Le vrai programme lit la vraie fiche sur GitHub. Il est toujours au moins aussi récent.
+if ((Code 'verifier') -ne 0) { throw 'la recherche sur GitHub ne répond pas' }
+Write-Host 'Recherche sur GitHub : bonne.'
+
 # Mise à jour : une version 9.0.0 sur un serveur local, avec Calco ouvert.
 $releases = Join-Path $PWD 'site/Lucas12346548/Calco/releases'
 New-Item -ItemType Directory -Force "$releases/latest/download", "$releases/download/v9.0.0" | Out-Null
