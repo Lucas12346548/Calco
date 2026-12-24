@@ -5,9 +5,9 @@
 <p align="center"><b>Une calculatrice Windows libre, belle et très légère. Elle utilise moins de 5 Mo de RAM.</b></p>
 
 <p align="center">
-<a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/github/v/release/Lucas12346548/Calco?label=version&color=ff9150" alt="Dernière version"></a>
-<a href="https://github.com/Lucas12346548/Calco/releases"><img src="https://img.shields.io/github/downloads/Lucas12346548/Calco/total?label=t%C3%A9l%C3%A9chargements&color=ff9150" alt="Nombre de téléchargements"></a>
-<a href="#sécurité"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FLucas12346548%2FCalco%2Fvirustotal%2Fbadge.json" alt="Résultat VirusTotal"></a>
+<a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/github/v/release/Lucas12346548/Calco?label=version&color=ff9150&cacheSeconds=300" alt="Dernière version"></a>
+<a href="https://github.com/Lucas12346548/Calco/releases"><img src="https://img.shields.io/github/downloads/Lucas12346548/Calco/total?label=t%C3%A9l%C3%A9chargements&color=ff9150&cacheSeconds=300" alt="Nombre de téléchargements"></a>
+<a href="#sécurité"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FLucas12346548%2FCalco%2Fvirustotal%2Fbadge.json&cacheSeconds=300" alt="Résultat VirusTotal"></a>
 <img src="https://img.shields.io/badge/Windows-10%20et%2011%2C%2064%20bits-ff9150" alt="Windows 10 et 11, 64 bits">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-ff9150" alt="Licence MIT"></a>
 </p>
@@ -118,7 +118,7 @@ Sur un écran réglé à 200 %, l'image de la fenêtre est quatre fois plus gran
 
 Chaque nouvelle version passe chez [VirusTotal](https://www.virustotal.com), qui la teste avec environ 70 antivirus. Le résultat s'affiche ici tout seul, bon ou mauvais. Le rapport complet est dans les notes de chaque [version](https://github.com/Lucas12346548/Calco/releases), et dans "Deployments" à droite de cette page.
 
-Calco n'est pas signé. Un antivirus peu connu peut donc le signaler par erreur. Le code est public : tu peux le lire et le compiler.
+Des antivirus peuvent signaler Calco, car il est récent et pas signé. Ouvre le rapport pour voir lesquels et sous quel nom. Un nom qui contient `!ml`, `Evo-gen` ou `ml.score` vient d'une détection automatique, sans virus connu reconnu. Si tu as un doute, ne lance pas le fichier : le code est public, tu peux le lire et le compiler.
 
 ## Vie privée
 
