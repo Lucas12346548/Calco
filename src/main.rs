@@ -280,7 +280,7 @@ mod win {
             SetWindowPos(hwnd, null_mut(), (r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             app.render(hwnd);
             APP.with(|a| *a.borrow_mut() = Some(app));
-            title(hwnd);
+            update_title(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             // Lance l'animation d'ouverture.
@@ -312,7 +312,7 @@ mod win {
     }
 
     /// Le titre suit la fenêtre des nouveautés, pour les lecteurs d'écran.
-    unsafe fn title(hwnd: HWND) {
+    unsafe fn update_title(hwnd: HWND) {
         let open = with(|a| a.ui.notes_open()).unwrap_or(false);
         let t = if open { format!("Calco {CURRENT} : quoi de neuf") } else { "Calco".into() };
         unsafe { SetWindowTextW(hwnd, wide(&t).as_ptr()) };
@@ -536,7 +536,7 @@ mod win {
             });
             let Some((e, closed)) = r else { return };
             if closed {
-                title(hwnd);
+                update_title(hwnd);
             }
             apply(hwnd, e);
         }

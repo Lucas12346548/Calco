@@ -12,6 +12,14 @@ Pour ajouter une version, écris une partie `## Version X` en haut de la liste. 
 
 ### 🔧 Améliorations
 - **Défilement au clavier** : les flèches, Page précédente, Page suivante, Début et Fin font défiler les panneaux.
+- **Collage plus sûr** : Calco lit les milliers à la française et à l'anglaise, et ignore le texte autour du nombre.
+
+### 🐛 Corrections de bugs
+- **Copie d'un calcul impossible** : Calco copiait 0. Il montre maintenant l'erreur et garde ton presse papiers.
+- **Collage des très grands nombres** : 1,5E21 perdait son exposant et donnait un faux nombre.
+- **Collage d'une monnaie** : coller 100 EUR ajoutait une racine.
+- **Collage d'un nombre négatif** : après un résultat, il était soustrait au lieu de le remplacer.
+- **Puissances très petites** : 10^−400 affichait « Nombre trop grand ». Le résultat est 0.
 
 ## Version 1.3.0
 

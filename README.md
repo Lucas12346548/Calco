@@ -120,6 +120,12 @@ Les nouveautés, le bouton "Vérifier maintenant" et l'interrupteur "Mises à jo
 
 Rien ne s'installe sans ton clic.
 
+## Notes de version
+
+<img src="images/nouveautes.png" width="640" alt="La fenêtre Quoi de neuf et l'historique des mises à jour">
+
+Après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'affiche une seule fois par version. Toutes les versions se relisent dans les paramètres, ligne "Historique des mises à jour", même sans Internet.
+
 ## Mémoire
 
 Mesures de la version 1.3.0 sur le Windows Server 2025 de GitHub, écran à 100 %, quatre coeurs, animations actives.
@@ -176,7 +182,7 @@ Les fichiers arrivent dans `dist`. Pour le programme seul, `cargo build --releas
 ## Publier une version
 
 1. Change le numéro dans `Cargo.toml` et `installateur/Cargo.toml`, puis lance `cargo check` dans les deux dossiers pour mettre à jour les fichiers `Cargo.lock`.
-2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
+2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`, rangés par catégorie. Calco, la page de la version et Discord lisent ce fichier. Un test refuse une note mal écrite ou absente.
 3. Envoie les changements sur la branche `main`.
 
 GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version, puis l'annonce sur Discord. Si un essai échoue, rien ne sort. Une version déjà publiée n'est pas remplacée.
