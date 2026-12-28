@@ -2,15 +2,17 @@
 
 Toutes les notes de version sont ici. Calco, GitHub et Discord lisent ce fichier.
 
-Pour ajouter une version, écris une partie `## Version X` en haut de la liste. Range chaque changement sous une de ces catégories : `### ✨ Nouveautés`, `### 🔧 Améliorations`, `### 🐛 Corrections de bugs`, `### ⚡ Performances`, `### 🎨 Interface`. Une ligne par changement : `- **Titre** : explication.`
+Pour ajouter une version, écris une partie `## Version X` en haut de la liste. Range chaque changement sous une de ces catégories : `### ✨ Nouveautés`, `### 🔧 Améliorations`, `### 🐛 Corrections de bugs`, `### ⚡ Performances`, `### 🎨 Interface`. Une ligne par changement : `- **Titre** : explication.` Traduis ensuite les mêmes lignes dans `langues/notes.en.md` et `langues/notes.es.md`.
 
 ## Version 1.4.0
 
 ### ✨ Nouveautés
+- **Anglais et espagnol** : Calco parle français, anglais et espagnol. Il suit la langue de Windows, ou tu en choisis une dans les paramètres.
 - **Notes de mise à jour** : après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'affiche une seule fois par version.
 - **Historique des mises à jour** : toutes les versions de Calco se lisent dans les paramètres, même sans Internet.
 
 ### 🔧 Améliorations
+- **Nombres de chaque pays** : la décimale et les milliers suivent ta langue et ta région dans Windows.
 - **Défilement au clavier** : les flèches, Page précédente, Page suivante, Début et Fin font défiler les panneaux.
 - **Collage plus sûr** : Calco lit les milliers à la française et à l'anglaise, et ignore le texte autour du nombre.
 

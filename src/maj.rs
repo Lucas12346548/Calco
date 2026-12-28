@@ -124,7 +124,7 @@ mod win {
         match number(&s.version) {
             Some(n) if is_newer(n) => {
                 for n in &s.notes {
-                    say(&format!("note={n}"));
+                    say(n);
                 }
                 n
             }

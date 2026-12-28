@@ -73,6 +73,22 @@ pub fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(16) | ch(8) | ch(0)
 }
 
+/// Note chaque texte dessiné et sa place, pour les essais. Absent des programmes publiés.
+#[cfg(any(test, feature = "journal"))]
+pub mod journal {
+    use std::cell::RefCell;
+    thread_local! {
+        static LOG: RefCell<Vec<(String, f32, f32, f32)>> = const { RefCell::new(Vec::new()) };
+    }
+    pub fn add(t: &str, left: f32, right: f32, y: f32) {
+        LOG.with_borrow_mut(|l| l.push((t.into(), left, right, y)));
+    }
+    /// Texte, gauche, droite et ligne de base.
+    pub fn take() -> Vec<(String, f32, f32, f32)> {
+        LOG.take()
+    }
+}
+
 pub struct Canvas<'a> {
     pub buf: &'a mut [u32],
     pub w: i32,
@@ -248,6 +264,8 @@ impl<'a> Canvas<'a> {
         if (y + size * 0.4) * s < self.clip[1] as f32 || (y - size * 1.1) * s > self.clip[3] as f32 {
             return;
         }
+        #[cfg(any(test, feature = "journal"))]
+        journal::add(t, x, x + self.measure(t, size, w), y);
         let scale = scale_for(f, size * s);
         let sf = f.as_scaled(scale);
         let mut pen = x * s;

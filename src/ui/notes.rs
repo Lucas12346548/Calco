@@ -65,12 +65,12 @@ impl Sheet {
             }
             match row {
                 Row::Version(v, now) => {
-                    let t = format!("Version {v}");
+                    let t = tr::NOTES_VERSION.with(&[("version", v)]);
                     c.text(&t, x, y, 16.0, Medium, p.text, 1.0);
                     if *now {
-                        let (tx, tw) = (x + c.measure(&t, 16.0, Medium) + 9.0, c.measure("Installée", 11.5, Medium) + 16.0);
+                        let (tx, tw) = (x + c.measure(&t, 16.0, Medium) + 9.0, c.measure(tr::NOTES_INSTALLED.t(), 11.5, Medium) + 16.0);
                         c.rrect(tx, y - 14.5, tw, 19.0, 9.5, p.accent, 1.0);
-                        c.text("Installée", tx + 8.0, y - 1.0, 11.5, Medium, p.accent_ink, 1.0);
+                        c.text(tr::NOTES_INSTALLED.t(), tx + 8.0, y - 1.0, 11.5, Medium, p.accent_ink, 1.0);
                     }
                 }
                 Row::Kind(k) => {
@@ -238,7 +238,7 @@ impl Modal {
         for dy in [31.5, 40.5] {
             c.line((x + IN + 11.0, y + dy), (x + IN + 25.0, y + dy), 3.2, p.accent_ink, 1.0);
         }
-        c.text("Quoi de neuf ?", x + IN + 47.0, y + 34.0, 17.0, Medium, p.text, 1.0);
+        c.text(tr::NOTES_TITLE.t(), x + IN + 47.0, y + 34.0, 17.0, Medium, p.text, 1.0);
         c.text(&format!("Calco {}", self.version), x + IN + 47.0, y + 51.0, 12.5, Regular, p.dim, 1.0);
         let [bx, by, bw, bh] = self.close_box();
         let by = by + (1.0 - a) * 18.0;
@@ -263,7 +263,7 @@ impl Modal {
         let [bx, by, bw, bh] = self.button();
         let by = by + (1.0 - a) * 18.0;
         c.rrect(bx, by, bw, bh, 12.0, mix(p.accent, p.glow, self.ok * 0.16), 1.0);
-        c.text_center("J'ai compris", bx + bw / 2.0, by + 25.0, 14.5, Medium, p.accent_ink, 1.0);
+        c.text_center(tr::NOTES_UNDERSTOOD.t(), bx + bw / 2.0, by + 25.0, 14.5, Medium, p.accent_ink, 1.0);
         c.opacity = 1.0;
     }
 }

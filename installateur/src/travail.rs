@@ -1,4 +1,5 @@
 //! Installation et désinstallation. Rien n'est remplacé avant que tout soit écrit et vérifié.
+use calco_core::langue::{self, tr};
 use pose::paquet::Pack;
 use std::ffi::{OsString, c_void};
 use std::fs::{self, File, OpenOptions};
@@ -10,6 +11,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows_sys::Win32::Foundation::*;
+use windows_sys::Win32::Globalization::GetUserDefaultUILanguage;
 use windows_sys::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
 use windows_sys::Win32::Storage::FileSystem::*;
 use windows_sys::Win32::System::Com::*;
@@ -39,25 +41,23 @@ pub fn wide(s: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
 pub enum Fail {
     /// Annulé par l'utilisateur.
     Canceled,
-    /// Message en français.
+    /// Message dans la langue de Calco.
     Because(String),
 }
 impl From<io::Error> for Fail {
     fn from(e: io::Error) -> Self {
         let code = e.raw_os_error().unwrap_or(0) as u32;
         Fail::Because(match code {
-            ERROR_ACCESS_DENIED | ERROR_WRITE_PROTECT => "Windows refuse l’écriture dans ce dossier. Choisissez un autre dossier dans les options.".into(),
-            ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_USER_MAPPED_FILE => BUSY.into(),
-            ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL => "Il n’y a plus assez de place sur ce disque.".into(),
+            ERROR_ACCESS_DENIED | ERROR_WRITE_PROTECT => tr::INSTALLER_ERROR_ACCESS.t().into(),
+            ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION | ERROR_USER_MAPPED_FILE => tr::INSTALLER_ERROR_BUSY.t().into(),
+            ERROR_DISK_FULL | ERROR_HANDLE_DISK_FULL => tr::INSTALLER_ERROR_FULL.t().into(),
             ERROR_PATH_NOT_FOUND | ERROR_INVALID_NAME | ERROR_BAD_PATHNAME | ERROR_NOT_READY | ERROR_FILE_NOT_FOUND | ERROR_DIRECTORY => {
-                "Ce dossier n’existe pas ou son nom n’est pas valable. Choisissez un autre dossier dans les options.".into()
+                tr::INSTALLER_ERROR_FOLDER.t().into()
             }
-            _ => format!("Windows a renvoyé l’erreur {code}. Réessayez."),
+            _ => tr::INSTALLER_ERROR_OTHER.with(&[("code", &code.to_string())]),
         })
     }
 }
-const BUSY: &str = "Un fichier de Calco est encore utilisé. Fermez Calco, puis réessayez.";
-const DAMAGED: &str = "Cet installateur est abîmé. Téléchargez le de nouveau.";
 
 pub struct Job<'a> {
     pub folder: PathBuf,
@@ -78,7 +78,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     let stop = || if job.cancel.load(Relaxed) { Err(Fail::Canceled) } else { Ok(()) };
     if pack.items.iter().all(|i| i.name != CALCO) {
-        return Err(Fail::Because(DAMAGED.into()));
+        return Err(Fail::Because(tr::INSTALLER_ERROR_DAMAGED.t().into()));
     }
     // Chaque octet compte trois fois : décompressé, écrit, puis envoyé au disque.
     let total = (pack.items.iter().map(|i| i.size).sum::<usize>() + pack.stub) as f32 * 3.0;
@@ -92,9 +92,9 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     // 1. Tout décompresser et vérifier avant de toucher au disque.
     let mut files: Vec<(&str, Vec<u8>)> = vec![(UNINSTALLER, pack.stub().to_vec())];
     for i in &pack.items {
-        let data = pack.unpack(i, &mut |n| advance(n, "Vérification"));
+        let data = pack.unpack(i, &mut |n| advance(n, tr::INSTALLER_STEP_VERIFY.t()));
         stop()?;
-        let data = data.filter(|d| sha256(d) == i.sha256).ok_or_else(|| Fail::Because(DAMAGED.into()))?;
+        let data = data.filter(|d| sha256(d) == i.sha256).ok_or_else(|| Fail::Because(tr::INSTALLER_ERROR_DAMAGED.t().into()))?;
         files.push((&i.name, data));
     }
     // Calco.exe est remplacé en dernier.
@@ -116,11 +116,11 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
             let mut f = File::create(job.folder.join(format!("{n}{FRESH}")))?;
             for part in data.chunks(65536) {
                 f.write_all(part)?;
-                advance(part.len(), "Copie des fichiers");
+                advance(part.len(), tr::INSTALLER_STEP_COPY.t());
                 stop()?;
             }
             f.sync_all()?;
-            advance(data.len(), "Copie des fichiers");
+            advance(data.len(), tr::INSTALLER_STEP_COPY.t());
             stop()?;
         }
         Ok(())
@@ -131,15 +131,15 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     }
 
     // 3. Fermer Calco, puis attendre que Windows libère ses fichiers.
-    (job.step)(0.91, "Fermeture de Calco");
+    (job.step)(0.91, tr::INSTALLER_STEP_CLOSE.t());
     let free = close_calco(&job.folder) && files.iter().all(|(n, _)| wait_free(&job.folder.join(n), &|| job.cancel.load(Relaxed)));
-    if let Err(e) = stop().and(if free { Ok(()) } else { Err(Fail::Because(BUSY.into())) }) {
+    if let Err(e) = stop().and(if free { Ok(()) } else { Err(Fail::Because(tr::INSTALLER_ERROR_BUSY.t().into())) }) {
         undo();
         return Err(e);
     }
 
     // 4. Échanger. Chaque échange est entier ou n'a pas lieu.
-    (job.step)(-1.0, "Mise en place");
+    (job.step)(-1.0, tr::INSTALLER_STEP_PLACE.t());
     for (n, _) in &files {
         if let Err(e) = replace(&job.folder.join(format!("{n}{FRESH}")), &job.folder.join(n)) {
             undo();
@@ -148,7 +148,7 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     }
 
     // 5. Raccourcis et fiche Windows.
-    (job.step)(0.95, "Raccourcis");
+    (job.step)(0.95, tr::INSTALLER_STEP_SHORTCUTS.t());
     let before = installed();
     let moved = before.as_ref().is_some_and(|(f, _)| !same_path(f, &job.folder));
     for (id, wanted) in [(&FOLDERID_Programs, job.start_menu), (&FOLDERID_Desktop, job.desktop)] {
@@ -161,7 +161,7 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     }
     let size = files.iter().map(|f| f.1.len()).sum::<usize>() / 1024;
     register(job, size as u32)?;
-    (job.step)(0.98, "Nettoyage");
+    (job.step)(0.98, tr::INSTALLER_STEP_CLEAN.t());
     clean_temp();
     delete_key(OLD_KEY);
     for n in OLD_FILES {
@@ -170,7 +170,7 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
     if let Some((old, _)) = before.filter(|_| moved) {
         remove_files(&old);
     }
-    (job.step)(1.0, "Terminé");
+    (job.step)(1.0, tr::INSTALLER_STEP_DONE.t());
     Ok(())
 }
 
@@ -288,6 +288,17 @@ fn delete_key(key: &str) {
     unsafe { RegDeleteTreeW(HKEY_CURRENT_USER, wide(key).as_ptr()) };
 }
 
+/// Langue choisie dans Calco, sinon celle de Windows.
+pub fn language() -> usize {
+    let number = |name: &str| {
+        let (mut v, mut n) = (0u32, 4u32);
+        let r = unsafe { RegGetValueW(HKEY_CURRENT_USER, wide(SETTINGS).as_ptr(), wide(name).as_ptr(), RRF_RT_REG_DWORD, null_mut(), (&raw mut v).cast(), &mut n) };
+        (r == 0).then_some(v)
+    };
+    let chosen = number("LangueAuto").filter(|v| *v == 0).and_then(|_| langue::find(number("Langue")? as u16));
+    chosen.unwrap_or_else(|| langue::from_windows(unsafe { GetUserDefaultUILanguage() }))
+}
+
 /// Dossier et version déjà en place.
 pub fn installed() -> Option<(PathBuf, String)> {
     [UNINSTALL, OLD_KEY].into_iter().find_map(|k| {
@@ -316,7 +327,7 @@ fn register(job: &Job, size_kb: u32) -> Result<(), Fail> {
     for (name, value) in [("EstimatedSize", size_kb), ("NoModify", 1), ("NoRepair", 1)] {
         ok &= write_value(UNINSTALL, name, REG_DWORD, &value.to_le_bytes());
     }
-    if ok { Ok(()) } else { Err(Fail::Because("Windows refuse d’ajouter Calco à la liste des applications.".into())) }
+    if ok { Ok(()) } else { Err(Fail::Because(tr::INSTALLER_ERROR_REGISTER.t().into())) }
 }
 
 /// Appelle la fonction numéro `N` d'un objet COM.
@@ -345,7 +356,7 @@ fn shortcut(link: &Path, target: &Path) -> bool {
         if CoCreateInstance(&SHELL_LINK, null_mut(), CLSCTX_INPROC_SERVER, &I_SHELL_LINK, &mut l) < 0 {
             return false;
         }
-        let (exe, dir, about) = (wide(target), wide(target.parent().unwrap_or(target)), wide("Calculatrice légère"));
+        let (exe, dir, about) = (wide(target), wide(target.parent().unwrap_or(target)), wide(tr::APP_DESCRIPTION.t()));
         com!(l, 20, (*const u16), exe.as_ptr());
         com!(l, 9, (*const u16), dir.as_ptr());
         com!(l, 7, (*const u16), about.as_ptr());
@@ -369,7 +380,7 @@ pub fn choose_folder(owner: HWND, start: &Path) -> Option<PathBuf> {
             return None;
         }
         com!(d, 9, (u32), 0x20 | 0x40);
-        com!(d, 17, (*const u16), wide("Dossier d’installation de Calco").as_ptr());
+        com!(d, 17, (*const u16), wide(tr::INSTALLER_FOLDER_TITLE.t()).as_ptr());
         if let Some(near) = start.ancestors().find(|p| p.is_dir()) {
             let mut item = null_mut();
             if SHCreateItemFromParsingName(wide(near).as_ptr(), null_mut(), &I_SHELL_ITEM, &mut item) >= 0 {
@@ -425,15 +436,15 @@ fn remove_downloads(dir: &Path) {
 }
 
 pub fn uninstall(folder: &Path, erase: bool, step: &dyn Fn(f32, &'static str)) -> Result<(), Fail> {
-    step(-1.0, "Fermeture de Calco");
+    step(-1.0, tr::INSTALLER_STEP_CLOSE.t());
     if !close_calco(folder) {
-        return Err(Fail::Because(BUSY.into()));
+        return Err(Fail::Because(tr::INSTALLER_ERROR_BUSY.t().into()));
     }
-    step(0.3, "Fichiers");
+    step(0.3, tr::INSTALLER_STEP_FILES.t());
     if !remove_files(folder) {
-        return Err(Fail::Because(BUSY.into()));
+        return Err(Fail::Because(tr::INSTALLER_ERROR_BUSY.t().into()));
     }
-    step(0.6, "Raccourcis");
+    step(0.6, tr::INSTALLER_STEP_SHORTCUTS.t());
     for id in [&FOLDERID_Programs, &FOLDERID_Desktop] {
         if let Some(d) = known_folder(id) {
             let _ = fs::remove_file(d.join("Calco.lnk"));
@@ -443,13 +454,13 @@ pub fn uninstall(folder: &Path, erase: bool, step: &dyn Fn(f32, &'static str)) -
     if let Some(d) = known_folder(&FOLDERID_LocalAppData) {
         remove_downloads(&d.join("Calco"));
     }
-    step(0.8, "Registre");
+    step(0.8, tr::INSTALLER_STEP_REGISTRY.t());
     delete_key(UNINSTALL);
     delete_key(OLD_KEY);
     if erase {
         delete_key(SETTINGS);
     }
-    step(1.0, "Terminé");
+    step(1.0, tr::INSTALLER_STEP_DONE.t());
     Ok(())
 }
 

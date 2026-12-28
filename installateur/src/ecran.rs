@@ -1,6 +1,7 @@
 //! Les écrans de l'installateur. Rien ici ne parle à Windows.
 use crate::fond;
 use calco_core::canvas::{Canvas, Fonts, Weight, mix};
+use calco_core::langue::tr;
 use Weight::{Bold, Medium, Regular, Word};
 
 const WHITE: u32 = 0xFBF6F0;
@@ -130,7 +131,7 @@ pub fn backdrop(buf: &mut [u32], w: i32, h: i32, s: f32, fonts: &Fonts, uninstal
     fond::paint(buf, w as usize, h as usize, s);
     let c = &mut Canvas::new(buf, w, h, s, fonts);
     logo(c, [19.25, 16., 19.75, 19.], false);
-    let title = if uninstall { "Désinstallation de Calco" } else { "Installation de Calco" };
+    let title = if uninstall { tr::INSTALLER_TITLE_UNINSTALL.t() } else { tr::INSTALLER_TITLE.t() };
     label(c, title, 49., 30., 14.4, Regular, WHITE, -0.009);
 
     let tile = [66., 87.5, 146., 136.];
@@ -144,7 +145,7 @@ pub fn backdrop(buf: &mut [u32], w: i32, h: i32, s: f32, fonts: &Fonts, uninstal
     c.text("Calco", 49.6, 292.4, 73.1, Word, 0x000A0E, 0.22);
     c.text("Calco", 49.6, 291.2, 73.1, Word, 0xFFF5E8, 1.);
     c.spacing = 0.;
-    label(c, "Calcule vite, reste léger", 50.2, 317.4, 17.5, Bold, 0xFB922C, -0.007);
+    label(c, tr::INSTALLER_SLOGAN.t(), 50.2, 317.4, 17.5, Bold, 0xFB922C, -0.007);
 }
 
 fn label(c: &mut Canvas, t: &str, x: f32, y: f32, size: f32, w: Weight, color: u32, spacing: f32) {
@@ -186,7 +187,7 @@ impl Screen {
             ticks: [1., 1., 0.],
             target: 0.,
             shown: 0.,
-            step: "Préparation",
+            step: tr::INSTALLER_STEP_PREPARE.t(),
             enter: 1.,
             motion: true,
             dirty: Vec::new(),
@@ -199,13 +200,13 @@ impl Screen {
     /// Titre de la fenêtre : il suit l'écran, les lecteurs d'écran le lisent.
     pub fn title(&self) -> &'static str {
         match (&self.page, self.facts.uninstall) {
-            (Page::Done, false) => "Calco est installé",
-            (Page::Done, true) => "Calco est désinstallé",
-            (Page::Failed(..), false) => "L'installation de Calco a échoué",
-            (Page::Failed(..), true) => "La désinstallation de Calco a échoué",
-            (Page::Options, _) => "Options d'installation de Calco",
-            (_, false) => "Installation de Calco",
-            (_, true) => "Désinstallation de Calco",
+            (Page::Done, false) => tr::INSTALLER_DONE.t(),
+            (Page::Done, true) => tr::INSTALLER_REMOVED.t(),
+            (Page::Failed(..), false) => tr::INSTALLER_TITLE_FAILED.t(),
+            (Page::Failed(..), true) => tr::INSTALLER_TITLE_UNINSTALL_FAILED.t(),
+            (Page::Options, _) => tr::INSTALLER_TITLE_OPTIONS.t(),
+            (_, false) => tr::INSTALLER_TITLE.t(),
+            (_, true) => tr::INSTALLER_TITLE_UNINSTALL.t(),
         }
     }
 
@@ -216,41 +217,41 @@ impl Screen {
         let left = [484., 449., 127., 40.5];
         match (&page, self.facts.uninstall) {
             (Page::Welcome, false) => {
-                add(Act::Desktop, Kind::Check, "Créer un raccourci sur le bureau", [28., 401., 220., 17.]);
-                add(Act::Options, Kind::Link, "Options", [28., 460., 51., 18.]);
-                add(Act::Cancel, Kind::Plain, "Annuler", left);
-                add(Act::Install, Kind::Primary, "Installer", right);
+                add(Act::Desktop, Kind::Check, tr::INSTALLER_DESKTOP.t(), [28., 401., 220., 17.]);
+                add(Act::Options, Kind::Link, tr::INSTALLER_OPTIONS.t(), [28., 460., 60., 18.]);
+                add(Act::Cancel, Kind::Plain, tr::COMMON_CANCEL.t(), left);
+                add(Act::Install, Kind::Primary, tr::INSTALLER_INSTALL.t(), right);
             }
             (Page::Welcome, true) => {
-                add(Act::Erase, Kind::Check, "Effacer aussi mes réglages", [28., 401., 220., 17.]);
-                add(Act::Cancel, Kind::Plain, "Annuler", left);
-                add(Act::Remove, Kind::Primary, "Désinstaller", right);
+                add(Act::Erase, Kind::Check, tr::INSTALLER_ERASE.t(), [28., 401., 220., 17.]);
+                add(Act::Cancel, Kind::Plain, tr::COMMON_CANCEL.t(), left);
+                add(Act::Remove, Kind::Primary, tr::INSTALLER_UNINSTALL.t(), right);
             }
             (Page::Options, _) => {
-                add(Act::Browse, Kind::Plain, "Parcourir", [626., 175., 104.5, 40.]);
-                add(Act::StartMenu, Kind::Check, "Ajouter Calco au menu Démarrer", [X, 258., 230., 17.]);
-                add(Act::Back, Kind::Plain, "Retour", left);
-                add(Act::Install, Kind::Primary, "Installer", right);
+                add(Act::Browse, Kind::Plain, tr::INSTALLER_BROWSE.t(), [626., 175., 104.5, 40.]);
+                add(Act::StartMenu, Kind::Check, tr::INSTALLER_START_MENU.t(), [X, 258., 230., 17.]);
+                add(Act::Back, Kind::Plain, tr::COMMON_BACK.t(), left);
+                add(Act::Install, Kind::Primary, tr::INSTALLER_INSTALL.t(), right);
             }
-            (Page::Working, _) => add(Act::Cancel, Kind::Plain, "Annuler", right),
+            (Page::Working, _) => add(Act::Cancel, Kind::Plain, tr::COMMON_CANCEL.t(), right),
             (Page::Done, false) => {
-                add(Act::Close, Kind::Plain, "Fermer", left);
-                add(Act::Launch, Kind::Primary, "Lancer Calco", right);
+                add(Act::Close, Kind::Plain, tr::COMMON_CLOSE.t(), left);
+                add(Act::Launch, Kind::Primary, tr::INSTALLER_LAUNCH.t(), right);
             }
-            (Page::Done, true) => add(Act::Close, Kind::Primary, "Fermer", right),
+            (Page::Done, true) => add(Act::Close, Kind::Primary, tr::COMMON_CLOSE.t(), right),
             (Page::Failed(..), un) => {
                 if !un {
-                    add(Act::Options, Kind::Link, "Options", [28., 460., 51., 18.]);
+                    add(Act::Options, Kind::Link, tr::INSTALLER_OPTIONS.t(), [28., 460., 51., 18.]);
                 }
-                add(Act::Close, Kind::Plain, "Fermer", left);
-                add(Act::Retry, Kind::Primary, "Réessayer", right);
+                add(Act::Close, Kind::Plain, tr::COMMON_CLOSE.t(), left);
+                add(Act::Retry, Kind::Primary, tr::COMMON_RETRY.t(), right);
             }
         }
         add(Act::Minimize, Kind::Icon, "", [660., 11., 34., 30.]);
         add(Act::Close, Kind::Icon, "", [715., 11., 34., 30.]);
         // Pendant une désinstallation, il n'y a plus rien à annuler.
         if page == Page::Working {
-            (self.target, self.shown, self.step) = (0., 0., "Préparation");
+            (self.target, self.shown, self.step) = (0., 0., tr::INSTALLER_STEP_PREPARE.t());
         }
         self.page = page;
         (self.hover, self.down, self.focus) = (None, None, None);
@@ -438,8 +439,10 @@ impl Screen {
     }
 
     fn heading(c: &mut Canvas, t: &str) {
-        c.text(t, X, 131.8, 28.6, Bold, 0x000A0E, 0.25);
-        label(c, t, X, 130.8, 28.6, Bold, WHITE, 0.0061);
+        // Un titre plus long dans une autre langue rapetisse au lieu de déborder.
+        let size = 28.6 * (418. / c.measure(t, 28.6, Bold)).min(1.);
+        c.text(t, X, 131.8, size, Bold, 0x000A0E, 0.25);
+        label(c, t, X, 130.8, size, Bold, WHITE, if size < 28.6 { 0. } else { 0.0061 });
     }
     /// Texte courant coupé à la largeur de la colonne. Renvoie la ligne suivante.
     fn body(c: &mut Canvas, t: &str, y: f32) -> f32 {
@@ -466,44 +469,44 @@ impl Screen {
         let f = &self.facts;
         match (&self.page, f.uninstall) {
             (Page::Welcome, false) => {
-                Self::heading(c, "Bienvenue dans l’installation de");
+                Self::heading(c, tr::INSTALLER_WELCOME.t());
                 c.spacing = -0.026;
                 c.text("Calco", X, 181.8, 52.4, Word, 0x000A0E, 0.25);
                 c.text("Calco", X, 180.8, 52.4, Word, ORANGE, 1.);
                 c.spacing = 0.;
                 match &f.previous {
                     Some(v) if *v == f.version => {
-                        Self::body(c, "Cette version est déjà sur votre ordinateur.", 216.9);
-                        Self::body(c, "Cliquez sur « Installer » pour la réparer.", 236.9);
+                        Self::body(c, tr::INSTALLER_SAME.t(), 216.9);
+                        Self::body(c, tr::INSTALLER_SAME_NEXT.t(), 236.9);
                     }
                     Some(v) => {
-                        Self::body(c, &format!("Ce programme va remplacer Calco {v} par la {}.", f.version), 216.9);
-                        Self::body(c, "Vos réglages sont gardés.", 236.9);
+                        Self::body(c, &tr::INSTALLER_REPLACE.with(&[("old", v), ("new", &f.version)]), 216.9);
+                        Self::body(c, tr::INSTALLER_SETTINGS_KEPT.t(), 236.9);
                     }
                     None => {
-                        Self::body(c, "Ce programme va installer Calco sur votre ordinateur.", 216.9);
-                        Self::body(c, "Cliquez sur « Installer » pour continuer.", 236.9);
+                        Self::body(c, tr::INSTALLER_INTRO.t(), 216.9);
+                        Self::body(c, tr::INSTALLER_INTRO_NEXT.t(), 236.9);
                     }
                 }
-                Self::card(c, 273.4, "Une calculatrice moderne et légère", "Simple, rapide et optimisée pour Windows.");
+                Self::card(c, 273.4, tr::INSTALLER_CARD_TITLE.t(), tr::INSTALLER_CARD_TEXT.t());
             }
             (Page::Welcome, true) => {
-                Self::heading(c, "Désinstaller Calco ?");
-                Self::body(c, "Calco et ses raccourcis vont quitter votre ordinateur.", 164.);
-                Self::card(c, 273.4, "Vos réglages restent si la case est vide", "Vous les retrouverez en réinstallant Calco.");
+                Self::heading(c, tr::INSTALLER_REMOVE_HEADING.t());
+                Self::body(c, tr::INSTALLER_REMOVE_TEXT.t(), 164.);
+                Self::card(c, 273.4, tr::INSTALLER_REMOVE_CARD_TITLE.t(), tr::INSTALLER_REMOVE_CARD_TEXT.t());
             }
             (Page::Options, _) => {
-                Self::heading(c, "Options");
-                c.text("Dossier d’installation", X, 167., 13., Medium, DIM, 1.);
+                Self::heading(c, tr::INSTALLER_OPTIONS.t());
+                c.text(tr::INSTALLER_FOLDER.t(), X, 167., 13., Medium, DIM, 1.);
                 let r = [X, 175., 306., 40.];
                 slope(c, r, 11., 0x235F64, 0x1F5C62, 1.);
                 slope(c, grow(r, -1.), 10., 0x01242A, 0x01282E, 1.);
                 let path = shorten(c, &f.folder, 13.5, 282.);
                 c.text(&path, X + 12., 199.6, 13.5, Regular, WHITE, 1.);
-                c.text("Aucun droit administrateur dans votre dossier personnel.", X, 235., 12.75, Regular, DIM, 1.);
+                c.text(tr::INSTALLER_NO_ADMIN.t(), X, 235., 12.75, Regular, DIM, 1.);
             }
             (Page::Working, _) => {
-                Self::heading(c, if f.uninstall { "Désinstallation en cours" } else { "Installation en cours" });
+                Self::heading(c, if f.uninstall { tr::INSTALLER_UNINSTALLING.t() } else { tr::INSTALLER_INSTALLING.t() });
                 c.text(self.step, X, 204., 14.45, Regular, SOFT, 1.);
                 c.text_right(&format!("{} %", (self.shown * 100.) as u32), X + 420., 204., 14.45, Medium, SOFT, 1.);
                 let r = Self::BAR;
@@ -515,25 +518,25 @@ impl Screen {
                 }
             }
             (Page::Done, false) => {
-                Self::heading(c, "Calco est installé");
+                Self::heading(c, tr::INSTALLER_DONE.t());
                 let place = match (self.start_menu, self.desktop) {
-                    (true, true) => "Vous le trouverez dans le menu Démarrer et sur le bureau.",
-                    (true, false) => "Vous le trouverez dans le menu Démarrer.",
-                    (false, true) => "Vous le trouverez sur le bureau.",
-                    (false, false) => "Vous le trouverez dans son dossier.",
+                    (true, true) => tr::INSTALLER_FIND_BOTH.t(),
+                    (true, false) => tr::INSTALLER_FIND_START.t(),
+                    (false, true) => tr::INSTALLER_FIND_DESKTOP.t(),
+                    (false, false) => tr::INSTALLER_FIND_FOLDER.t(),
                 };
                 Self::body(c, place, 164.);
-                Self::card(c, 273.4, &format!("Version {}", f.version), "Les mises à jour arrivent toutes seules dans Calco.");
+                Self::card(c, 273.4, &tr::INSTALLER_VERSION.with(&[("version", &f.version)]), tr::INSTALLER_UPDATES.t());
             }
             (Page::Done, true) => {
-                Self::heading(c, "Calco est désinstallé");
-                Self::body(c, if self.erase { "Vos réglages sont effacés aussi." } else { "Vos réglages sont gardés." }, 164.);
+                Self::heading(c, tr::INSTALLER_REMOVED.t());
+                Self::body(c, if self.erase { tr::INSTALLER_SETTINGS_ERASED.t() } else { tr::INSTALLER_SETTINGS_KEPT.t() }, 164.);
             }
             (Page::Failed(why, safe), un) => {
-                Self::heading(c, if un { "La désinstallation a échoué" } else { "L’installation a échoué" });
+                Self::heading(c, if un { tr::INSTALLER_REMOVE_FAILED.t() } else { tr::INSTALLER_FAILED.t() });
                 Self::body(c, why, 164.);
                 if *safe {
-                    Self::card(c, 273.4, "Votre version de Calco marche toujours", "Aucun de ses fichiers n’a changé.");
+                    Self::card(c, 273.4, tr::INSTALLER_SAFE_TITLE.t(), tr::INSTALLER_SAFE_TEXT.t());
                 }
             }
         }
@@ -614,4 +617,78 @@ fn shorten(c: &Canvas, t: &str, size: f32, room: f32) -> String {
         out = all[..head].iter().chain(&['…']).chain(&all[all.len() - (keep - head)..]).collect();
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calco_core::canvas::journal;
+    use calco_core::langue::{self, ALL};
+
+    /// Chaque écran dans une langue : textes dessinés, avec leur place.
+    fn screens(language: usize) -> Vec<(String, String, f32, f32, f32)> {
+        langue::set(language);
+        let fonts = crate::fonts();
+        let (w, h) = (fond::W as i32, fond::H as i32);
+        let mut buf = vec![0; (w * h) as usize];
+        let mut out = Vec::new();
+        let folder = r"C:\Users\Lucas\AppData\Local\Programs\Calco";
+        for uninstall in [false, true] {
+            for previous in [None, Some("1.2.0"), Some("1.4.0")] {
+                let facts = Facts { uninstall, version: "1.4.0".into(), previous: previous.map(Into::into), folder: folder.into() };
+                let mut pages = vec![Page::Welcome, Page::Options, Page::Working, Page::Done];
+                for e in [
+                    tr::INSTALLER_ERROR_ACCESS.t().to_string(), tr::INSTALLER_ERROR_FULL.t().into(), tr::INSTALLER_ERROR_FOLDER.t().into(), tr::INSTALLER_ERROR_BUSY.t().into(),
+                    tr::INSTALLER_ERROR_DAMAGED.t().into(), tr::INSTALLER_ERROR_REGISTER.t().into(), tr::INSTALLER_ERROR_OTHER.with(&[("code", "1234")]),
+                ] {
+                    pages.push(Page::Failed(e, true));
+                }
+                for page in pages {
+                    for choice in 0..4 {
+                        let mut s = Screen::new(facts.clone());
+                        s.show(page.clone());
+                        s.set_links(choice & 1 == 0, choice & 2 == 0);
+                        s.erase = choice & 1 == 1;
+                        if page == Page::Working {
+                            let steps = [&tr::INSTALLER_STEP_PREPARE, &tr::INSTALLER_STEP_COPY, &tr::INSTALLER_STEP_PLACE, &tr::INSTALLER_STEP_SHORTCUTS];
+                            s.set_progress(1., steps[choice].t());
+                        }
+                        while s.tick(0.05) {}
+                        journal::take();
+                        backdrop(&mut buf, w, h, 1., &fonts, uninstall);
+                        s.draw(&mut Canvas::new(&mut buf, w, h, 1., &fonts));
+                        let texts = journal::take();
+                        for (i, a) in texts.iter().enumerate() {
+                            for b in &texts[i + 1..] {
+                                let touch = (a.3 - b.3).abs() < 9. && a.1 < b.2 && b.1 < a.2;
+                                assert!(!touch || a.0 == b.0, "{} · {page:?} : « {} » touche « {} »", ALL[language].code, a.0, b.0);
+                            }
+                        }
+                        out.extend(texts.into_iter().map(|(t, l, r, y)| (format!("{page:?}"), t, l, r, y)));
+                        out.push((String::new(), s.title().into(), 100., 100., 0.));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Rien n'est en dur, rien ne déborde de la colonne ou des boutons.
+    #[test]
+    fn textes_de_chaque_ecran() {
+        let french: std::collections::HashSet<String> = screens(0).into_iter().map(|t| t.1).collect();
+        for (n, l) in ALL.iter().enumerate() {
+            for (page, t, left, right, y) in screens(n) {
+                let code = l.code;
+                // Colonne de gauche, bouton de gauche, bouton de droite, colonne de droite.
+                let limit = if y > 436. { if left < 200. { 96. } else if left < 615. { 606. } else { 744. } } else if left < 200. && y > 60. && y < 380. { 256. } else { 732. };
+                assert!(left > 20. && right <= limit, "{code} · {page} : « {t} » déborde, {left} à {right}, limite {limit}");
+                let letters = t.chars().filter(|c| c.is_alphabetic()).count();
+                if n > 0 && letters > 2 && french.contains(&t) {
+                    let known = ["Calco", "Options", "Version 1.4.0"].contains(&t.as_str()) || t.contains(r"C:\Users");
+                    assert!(known, "{code} · {page} : « {t} » est en dur");
+                }
+            }
+        }
+    }
 }

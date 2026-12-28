@@ -27,6 +27,7 @@ function Ouvrir([string[]]$a = @()) {
 function Lien($f) { (New-Object -ComObject WScript.Shell).CreateShortcut($f).TargetPath }
 function Vider { if (Test-Path "$dossier\Desinstaller.exe") { Start-Process "$dossier\Desinstaller.exe" '/S' -Wait; Attendre 'désinstallation' 20 { -not (Test-Path $dossier) } } }
 Vider
+Langue 'fr'
 
 # Vitesse d'ouverture : dix ouvertures, fermées par Échap.
 $temps = foreach ($i in 1..10) { Ouvrir; Start-Sleep -Milliseconds 400; [Mes]::Key($h, 27); if (-not $p.WaitForExit(5000) -or $p.ExitCode -ne 2) { throw 'Échap ne ferme pas' } }
@@ -153,7 +154,7 @@ foreach ($e in 100, 125, 150, 200) {
 }
 
 # Désinstallation avec la fenêtre, en effaçant les réglages.
-New-Item -Force 'HKCU:\Software\Calco' | Out-Null
+Langue 'fr'
 Start-Process "$autre\Calco\Desinstaller.exe"
 Attendre 'fenêtre de désinstallation' 10 { (Fenetre 'CalcoInstallateur') -ne [IntPtr]::Zero }
 $h = Fenetre 'CalcoInstallateur'; Start-Sleep 1

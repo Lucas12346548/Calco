@@ -15,6 +15,7 @@ mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
     use calco_core::ui::{Act, Effect, H, Phase, Prefs, Ui, W};
+    use calco_core::langue::{self, tr};
     use calco_core::notes;
     use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
     use std::cell::RefCell;
@@ -27,6 +28,7 @@ mod win {
     use std::sync::Mutex;
     use std::time::{Instant, SystemTime};
     use windows_sys::Win32::Foundation::*;
+    use windows_sys::Win32::Globalization::*;
     use windows_sys::Win32::Graphics::Gdi::*;
     use windows_sys::Win32::System::DataExchange::*;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -241,6 +243,7 @@ mod win {
             let fonts = Fonts::load();
             let mut ui = Ui::new();
             ui.set_system_motion(windows_animates());
+            ui.set_system_language(GetUserDefaultUILanguage(), region());
             ui.set_prefs(read_prefs(), windows_is_light());
             if let Some(f) = history_file() {
                 if let Ok(t) = std::fs::read_to_string(&f) {
@@ -252,10 +255,10 @@ mod win {
             let updates = updater().is_some();
             if updates {
                 ui.set_can_update(true);
-                ui.set_checked(local_date(reg_get("Verification", 0)));
+                ui.set_checked(local_time(reg_get("Verification", 0)));
                 let known = reg_get("Disponible", 0);
                 if is_newer(known) {
-                    ui.set_news(&label(known), &[], &fonts);
+                    ui.set_news(&label(known), Vec::new());
                 }
             }
             let auto = ui.prefs().auto;
@@ -308,13 +311,13 @@ mod win {
         // Ces valeurs existent dès que Calco a servi une fois avec Internet, ou qu'un réglage a changé.
         let known = ["Verification", "Theme", "Disponible"].into_iter().any(|n| reg_get(n, u32::MAX) != u32::MAX);
         reg_set("NotesVues", current);
-        notes::unread(notes::read(notes::SOURCE), seen, current, known)
+        notes::unread(notes::all(), seen, current, known)
     }
 
     /// Le titre suit la fenêtre des nouveautés, pour les lecteurs d'écran.
     unsafe fn update_title(hwnd: HWND) {
         let open = with(|a| a.ui.notes_open()).unwrap_or(false);
-        let t = if open { format!("Calco {CURRENT} : quoi de neuf") } else { "Calco".into() };
+        let t = if open { tr::NOTES_WINDOW_TITLE.with(&[("version", CURRENT)]) } else { "Calco".into() };
         unsafe { SetWindowTextW(hwnd, wide(&t).as_ptr()) };
     }
 
@@ -366,6 +369,8 @@ mod win {
             light: reg_get("Clair", d.light as u32) as usize,
             animations: reg_get("Animations", d.animations as u32) != 0,
             auto: reg_get("Auto", d.auto as u32) != 0,
+            language_auto: reg_get("LangueAuto", d.language_auto as u32) != 0,
+            language: reg_get("Langue", 0) as u16,
         }
     }
     fn save_prefs(p: Prefs) {
@@ -376,9 +381,21 @@ mod win {
             ("Clair", p.light as u32),
             ("Animations", p.animations as u32),
             ("Auto", p.auto as u32),
+            ("LangueAuto", p.language_auto as u32),
+            ("Langue", p.language as u32),
         ] {
             reg_set(name, v);
         }
+    }
+
+    /// Pays choisi dans Windows : langue de ce pays, décimale et milliers.
+    fn region() -> (u16, String, String) {
+        let read = |what: u32| {
+            let mut b = [0u16; 8];
+            let n = unsafe { GetLocaleInfoEx(null(), what, b.as_mut_ptr(), b.len() as i32) };
+            String::from_utf16_lossy(&b[..(n - 1).max(0) as usize])
+        };
+        (unsafe { GetUserDefaultLangID() }, read(LOCALE_SDECIMAL), read(LOCALE_STHOUSAND))
     }
 
     fn windows_is_light() -> bool {
@@ -393,10 +410,10 @@ mod win {
     fn now() -> u32 {
         SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs() as u32)
     }
-    /// « 24/12/2026 à 19:10 », à l'heure du PC. Vide si la date est inconnue.
-    fn local_date(t: u32) -> String {
+    /// Date et heure du PC. Rien si la date est inconnue.
+    fn local_time(t: u32) -> Option<[u16; 5]> {
         if t == 0 {
-            return String::new();
+            return None;
         }
         let ticks = (t as u64 + 11_644_473_600) * 10_000_000;
         let ft = FILETIME { dwLowDateTime: ticks as u32, dwHighDateTime: (ticks >> 32) as u32 };
@@ -406,15 +423,15 @@ mod win {
             if SystemTimeToTzSpecificLocalTime(null(), &utc, &mut l) == 0 {
                 l = utc;
             }
-            format!("{:02}/{:02}/{} à {:02}:{:02}", l.wDay, l.wMonth, l.wYear, l.wHour, l.wMinute)
+            Some([l.wYear, l.wMonth, l.wDay, l.wHour, l.wMinute])
         }
     }
 
     /// Ce que dit Calco-maj.exe.
     enum News {
         Percent(u8),
-        /// Fin d'une recherche : code de sortie et nouveautés.
-        Checked(u32, Vec<String>),
+        /// Fin d'une recherche : code de sortie et nouveautés, avec leur langue.
+        Checked(u32, Vec<(String, String)>),
         /// Fin d'un téléchargement. L'installateur est lancé si le code vaut 0.
         Installed(u32),
     }
@@ -435,7 +452,9 @@ mod win {
                 if let Some(n) = line.strip_prefix("P ").and_then(|n| n.parse().ok()) {
                     tell(News::Percent(n));
                 } else if let Some(n) = line.strip_prefix("note=") {
-                    notes.push(n.to_string());
+                    notes.push(("fr".to_string(), n.to_string()));
+                } else if let Some((l, n)) = line.strip_prefix("note.").and_then(|l| l.split_once('=')) {
+                    notes.push((l.to_string(), n.to_string()));
                 }
             });
             let code = code.unwrap_or(FAILED);
@@ -476,10 +495,9 @@ mod win {
                     let t = now();
                     reg_set("Verification", t);
                     reg_set("Disponible", code);
-                    a.ui.set_checked(local_date(t));
+                    a.ui.set_checked(local_time(t));
                     if is_newer(code) {
-                        let notes: Vec<&str> = notes.iter().map(String::as_str).collect();
-                        a.ui.set_news(&label(code), &notes, &a.fonts);
+                        a.ui.set_news(&label(code), notes);
                     } else {
                         a.ui.forget_news();
                         a.ui.set_phase(Phase::UpToDate);
@@ -635,8 +653,10 @@ mod win {
                     with(|a| {
                         a.ui.set_system_motion(windows_animates());
                         a.ui.set_system_light(windows_is_light());
+                        a.ui.set_system_language(GetUserDefaultUILanguage(), region());
                         a.wake(hwnd);
                     });
+                    update_title(hwnd);
                 }
                 WM_MOUSEMOVE => {
                     let (x, y) = point(lp);
@@ -699,6 +719,8 @@ mod win {
                         't' | 'T' => act(hwnd, |u| u.act(Act::Themes)),
                         's' | 'S' => act(hwnd, |u| u.act(Act::Settings)),
                         'h' | 'H' => act(hwnd, |u| u.act(Act::History)),
+                        // En anglais, la virgule sépare les milliers. La taper ne coupe pas le nombre.
+                        ',' if langue::decimal() == '.' => {}
                         c => {
                             if let Some(k) = map_char(c) {
                                 act(hwnd, |u| u.act(Act::Ch(k)));

@@ -1,5 +1,6 @@
 //! Les thèmes : une couleur par rôle.
 use crate::canvas::mix;
+use crate::langue::{Text, tr};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Palette {
@@ -26,9 +27,10 @@ pub struct Palette {
 pub const COUNT: usize = 18;
 
 /// L'ordre ne change jamais : le numéro est gardé dans les réglages.
-pub const NAMES: [&str; COUNT] = [
-    "Pétrole", "Nuit", "Cerise", "Maquis", "Charbon", "Sable", "Givre", "Lilas", "Noir OLED", "Blanc pur", "Nord", "Sakura",
-    "Forêt", "Océan", "Coucher de soleil", "Violet néon", "Rétro LCD", "Café",
+pub static NAMES: [&Text; COUNT] = [
+    &tr::THEME_PETROL, &tr::THEME_NIGHT, &tr::THEME_CHERRY, &tr::THEME_MAQUIS, &tr::THEME_CHARCOAL, &tr::THEME_SAND,
+    &tr::THEME_FROST, &tr::THEME_LILAC, &tr::THEME_OLED, &tr::THEME_WHITE, &tr::THEME_NORD, &tr::THEME_SAKURA,
+    &tr::THEME_FOREST, &tr::THEME_OCEAN, &tr::THEME_SUNSET, &tr::THEME_NEON, &tr::THEME_LCD, &tr::THEME_COFFEE,
 ];
 
 #[rustfmt::skip]
@@ -109,7 +111,7 @@ mod tests {
     #[test]
     fn lisible() {
         let mut bad = String::new();
-        for (p, n) in THEMES.iter().zip(NAMES) {
+        for (p, n) in THEMES.iter().zip(NAMES.map(|n| n.t())) {
             for (what, ink, paper) in [
                 ("texte/haut", p.text, p.bg_top), ("texte/bas", p.text, p.bg_bottom), ("texte/touche", p.text, p.key),
                 ("texte/panneau", p.text, p.panel), ("discret/haut", p.dim, p.bg_top), ("discret/panneau", p.dim, p.panel),
@@ -129,7 +131,7 @@ mod tests {
 
     #[test]
     fn clair_ou_sombre() {
-        let clairs: Vec<&str> = (0..COUNT).filter(|&i| is_light(i)).map(|i| NAMES[i]).collect();
+        let clairs: Vec<&str> = (0..COUNT).filter(|&i| is_light(i)).map(|i| NAMES[i].t()).collect();
         assert_eq!(clairs, ["Sable", "Givre", "Lilas", "Blanc pur", "Sakura", "Rétro LCD"]);
         assert!(is_light(DEFAULT_LIGHT) && !is_light(DEFAULT_DARK));
     }

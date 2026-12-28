@@ -2,6 +2,7 @@
 use crate::canvas::{Canvas, Fonts, Weight, mix};
 use crate::engine::{self, Editor, Val};
 use crate::theme::{COUNT, DEFAULT_DARK, DEFAULT_LIGHT, NAMES, Palette, THEMES, is_light};
+use crate::langue::{self, tr};
 use crate::notes::{self, Release};
 use notes_view::{Modal, Sheet};
 use settings::Settings;
@@ -53,6 +54,10 @@ pub enum Act {
     Check,
     /// Historique des mises à jour.
     Notes,
+    /// Choix de la langue.
+    Languages,
+    Language(usize),
+    FollowLanguage,
     /// Bouton « J'ai compris » de la fenêtre des nouveautés.
     Understood,
     /// Sa croix.
@@ -102,11 +107,15 @@ pub struct Prefs {
     pub animations: bool,
     /// Chercher une version au lancement.
     pub auto: bool,
+    /// Suivre la langue de Windows.
+    pub language_auto: bool,
+    /// Langue choisie : son numéro dans Windows, qui ne change jamais. 0 : aucune.
+    pub language: u16,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true }
+        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true, language_auto: true, language: 0 }
     }
 }
 
@@ -128,10 +137,27 @@ pub enum Phase {
     Failed,
 }
 
-/// La nouvelle version et ses nouveautés, déjà coupées en lignes. Vrai : début d'un point.
+/// La nouvelle version et ses nouveautés dans chaque langue, puis coupées en lignes. Vrai : début d'un point.
 struct News {
     version: String,
+    notes: Vec<(String, String)>,
     lines: Vec<(bool, String)>,
+}
+
+impl News {
+    /// Prépare les lignes dans la langue actuelle, ou en français si cette version n'est pas traduite.
+    fn write(&mut self) {
+        let code = langue::language().code;
+        let code = if self.notes.iter().any(|n| n.0 == code) { code } else { "fr" };
+        let fonts = Fonts::load();
+        self.lines.clear();
+        for (_, n) in self.notes.iter().filter(|n| n.0 == code).take(20) {
+            let text = n.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '*' | ' '));
+            for (i, l) in fonts.wrap(text, settings::NOTE, Regular, settings::NOTE_W).into_iter().enumerate() {
+                self.lines.push((i == 0, l));
+            }
+        }
+    }
 }
 
 struct Key {
@@ -151,6 +177,7 @@ enum Panel {
     Themes,
     Settings,
     Notes,
+    Languages,
 }
 
 pub struct Ui {
@@ -160,7 +187,7 @@ pub struct Ui {
     main: String,
     top: String,
     note: String,
-    error: bool,
+    error: Option<engine::Error>,
     copied: f32,
     /// Progression de l'animation « = », de 0 à 1.
     settle: f32,
@@ -179,6 +206,9 @@ pub struct Ui {
     wave: f32,
     intro: f32,
     prefs: Prefs,
+    /// Langue de Windows, et séparateurs du pays : langue concernée, décimale, milliers.
+    system_language: u16,
+    region: (u16, String, String),
     /// Windows est en mode clair.
     system_light: bool,
     /// Windows autorise les animations.
@@ -213,8 +243,8 @@ pub struct Ui {
     news: Option<Box<News>>,
     /// Faux pour la version sans installation, qui ne se met pas à jour.
     can_update: bool,
-    /// Date de la dernière vérification, déjà écrite en clair.
-    checked: String,
+    /// Dernière vérification : année, mois, jour, heure, minute.
+    checked: Option<[u16; 5]>,
     /// Apparition du bouton de mise à jour.
     pill: f32,
     pill_hover: f32,
@@ -324,7 +354,7 @@ impl Ui {
             main: "0".into(),
             top: String::new(),
             note: String::new(),
-            error: false,
+            error: None,
             copied: 0.0,
             settle: 1.0,
             before: "0".into(),
@@ -338,6 +368,8 @@ impl Ui {
             wave: WAVE,
             intro: 0.0,
             prefs: Prefs::default(),
+            system_language: 0,
+            region: Default::default(),
             system_light: false,
             system_motion: true,
             from: THEMES[0],
@@ -364,7 +396,7 @@ impl Ui {
             phase: Phase::Idle,
             news: None,
             can_update: false,
-            checked: String::new(),
+            checked: None,
             pill: 0.0,
             pill_hover: 0.0,
             dirty: [FULL; 16],
@@ -414,7 +446,7 @@ impl Ui {
     }
     /// Haut du panneau ouvert.
     fn top(&self) -> f32 {
-        if matches!(self.kind, Panel::Settings | Panel::Notes) { SETTINGS_Y } else { PANEL_Y }
+        if matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Languages) { SETTINGS_Y } else { PANEL_Y }
     }
     fn list_y(&self) -> f32 {
         self.top() + HEAD
@@ -431,6 +463,7 @@ impl Ui {
             Panel::Themes => 62.0 + COUNT.div_ceil(2) as f32 * 80.0,
             Panel::Settings => self.settings_rows().2,
             Panel::Notes => self.sheet.as_ref().map_or(0.0, |s| s.h),
+            Panel::Languages => langue::COUNT as f32 * settings::ROW + 8.0,
         }
     }
     fn max_scroll(&self) -> f32 {
@@ -440,7 +473,7 @@ impl Ui {
         [W - PAD - 66.0, PANEL_Y + 8.0, 70.0, 32.0]
     }
     fn return_rect(&self) -> Option<[f32; 4]> {
-        let arrow = matches!(self.kind, Panel::Settings | Panel::Notes) || (self.kind == Panel::Themes && self.from_settings);
+        let arrow = matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Languages) || (self.kind == Panel::Themes && self.from_settings);
         arrow.then(|| [PAD - 4.0, self.top() + 9.0, 34.0, 30.0])
     }
 
@@ -464,6 +497,26 @@ impl Ui {
         self.pal_t = 1.0;
         self.chosen = std::array::from_fn(|i| (i == self.to) as u8 as f32);
         self.follow_t = self.prefs.follow as u8 as f32;
+        self.speak();
+        self.mark_all();
+    }
+    /// Langue de Windows et séparateurs de nombres du pays, avec la langue de ce pays.
+    pub fn set_system_language(&mut self, windows: u16, region: (u16, String, String)) {
+        (self.system_language, self.region) = (windows, region);
+        self.speak();
+    }
+    /// Passe à la langue voulue par les réglages. Tout le texte suit tout de suite.
+    fn speak(&mut self) {
+        let chosen = Some(self.prefs.language).filter(|_| !self.prefs.language_auto).and_then(langue::find);
+        langue::set(chosen.unwrap_or_else(|| langue::from_windows(self.system_language)));
+        // Un Mexicain et un Espagnol lisent la même langue, mais pas les mêmes nombres.
+        if self.region.0 & 0x3ff == langue::language().windows_id {
+            langue::set_numbers(&self.region.1, &self.region.2);
+        }
+        if let Some(n) = &mut self.news {
+            n.write();
+        }
+        self.scroll_to = self.scroll_to.min(self.max_scroll());
         self.mark_all();
     }
     /// Windows vient de passer en clair ou en sombre.
@@ -505,7 +558,7 @@ impl Ui {
     pub fn set_can_update(&mut self, yes: bool) {
         self.can_update = yes;
     }
-    pub fn set_checked(&mut self, when: String) {
+    pub fn set_checked(&mut self, when: Option<[u16; 5]>) {
         self.checked = when;
         self.mark_panel();
     }
@@ -518,16 +571,11 @@ impl Ui {
         self.mark(grow(Self::pill_rect(), 14.0));
         self.mark_panel();
     }
-    /// Garde la nouvelle version et coupe ses nouveautés à la largeur du panneau.
-    pub fn set_news(&mut self, version: &str, notes: &[&str], fonts: &Fonts) {
-        let mut lines = Vec::new();
-        for n in notes.iter().take(20) {
-            let text = n.trim_start_matches(|c: char| c.is_ascii_digit() || matches!(c, '.' | '-' | '*' | ' '));
-            for (i, l) in fonts.wrap(text, settings::NOTE, Regular, settings::NOTE_W).into_iter().enumerate() {
-                lines.push((i == 0, l));
-            }
-        }
-        self.news = Some(Box::new(News { version: version.into(), lines }));
+    /// Garde la nouvelle version et ses nouveautés : code de langue et texte.
+    pub fn set_news(&mut self, version: &str, notes: Vec<(String, String)>) {
+        let mut news = News { version: version.into(), notes, lines: Vec::new() };
+        news.write();
+        self.news = Some(Box::new(news));
         self.set_phase(Phase::Ready);
     }
     /// Montre les nouveautés au dessus de Calco. Sans note, rien ne s'ouvre.
@@ -603,6 +651,7 @@ impl Ui {
             Panel::Themes => (0..COUNT).find(|&i| inside(Self::card(i), x, ly)).map(Act::Theme),
             Panel::Settings => self.settings_rows().0.into_iter().flatten().find(|(_, r)| inside(*r, x, ly)).map(|(a, _)| a),
             Panel::Notes => None,
+            Panel::Languages => (0..langue::COUNT).find(|&i| inside(Self::language_row(i), x, ly)).map(Act::Language),
             Panel::History => {
                 let i = (ly / ITEM_H) as usize;
                 (x > 8.0 && x < W - 8.0 && i < self.history.len()).then_some(Act::Item(i))
@@ -639,6 +688,7 @@ impl Ui {
                     let y = self.list_y() + i as f32 * ITEM_H - self.scroll;
                     self.mark([0.0, y, W, ITEM_H]);
                 }
+                Some(Act::Language(i)) => self.mark(self.placed(Self::language_row(i))),
                 Some(Act::ForgetAll) => self.mark(Self::forget_rect()),
                 Some(Act::Return) => {
                     if let Some(r) = self.return_rect() {
@@ -705,7 +755,7 @@ impl Ui {
             self.scroll = 0.0;
             self.scroll_to = 0.0;
             self.settings = (kind == Panel::Settings).then(|| Box::new(Settings::new(&self.prefs)));
-            self.sheet = (kind == Panel::Notes).then(|| Box::new(Sheet::new(&notes::read(notes::SOURCE), W - 2.0 * PAD - 16.0, true)));
+            self.sheet = (kind == Panel::Notes).then(|| Box::new(Sheet::new(&notes::all(), W - 2.0 * PAD - 16.0, true)));
         }
         self.set_hover(None);
         self.mark_all();
@@ -765,9 +815,10 @@ impl Ui {
                 }
             }
             Act::Understood | Act::Dismiss => return Effect::None,
-            Act::History | Act::Themes | Act::Settings | Act::Notes => {
+            Act::History | Act::Themes | Act::Settings | Act::Notes | Act::Languages => {
                 let kind = match a {
                     Act::Notes => Panel::Notes,
+                    Act::Languages => Panel::Languages,
                     Act::Themes => Panel::Themes,
                     Act::Settings => Panel::Settings,
                     _ => Panel::History,
@@ -781,7 +832,7 @@ impl Ui {
                 return Effect::None;
             }
             Act::Return => {
-                if self.kind == Panel::Notes || self.kind == Panel::Themes && self.from_settings {
+                if matches!(self.kind, Panel::Notes | Panel::Languages) || self.kind == Panel::Themes && self.from_settings {
                     self.open(Panel::Settings);
                 } else {
                     self.close();
@@ -811,6 +862,20 @@ impl Ui {
                 }
                 self.go_to_theme();
                 self.mark_panel();
+                return Effect::Save;
+            }
+            Act::Language(i) => {
+                let Some(l) = langue::ALL.get(i) else { return Effect::None };
+                // Choisir une langue coupe le suivi de Windows.
+                (self.prefs.language, self.prefs.language_auto) = (l.windows_id, false);
+                self.speak();
+                return Effect::Save;
+            }
+            Act::FollowLanguage => {
+                self.prefs.language_auto = !self.prefs.language_auto;
+                // En sortant, la langue affichée reste.
+                self.prefs.language = langue::language().windows_id;
+                self.speak();
                 return Effect::Save;
             }
             Act::Animations => {
@@ -886,7 +951,7 @@ impl Ui {
                 self.main = engine::format(v);
                 self.top = text.clone();
                 self.note.clear();
-                self.error = false;
+                self.error = None;
                 self.settle = if self.motion() { 0.0 } else { 1.0 };
                 self.mark_wave();
                 self.wave = 0.0;
@@ -901,7 +966,7 @@ impl Ui {
 
     fn refresh(&mut self) {
         self.mark(DISPLAY);
-        self.error = false;
+        self.error = None;
         self.settle = 1.0;
         let main = if self.ed.expr.is_empty() { "0".into() } else { engine::pretty(&self.ed.expr, self.ed.ans) };
         if main != self.main {
@@ -923,11 +988,10 @@ impl Ui {
         if self.ed.expr.is_empty() {
             return Ok("0".into());
         }
-        engine::eval(&self.ed.expr, self.ed.ans).map(engine::plain)
+        engine::eval(&self.ed.expr, self.ed.ans).map(|v| langue::numbers(&engine::plain(v)))
     }
     fn fail(&mut self, e: engine::Error) {
-        self.note = e.message().into();
-        self.error = true;
+        self.error = Some(e);
         self.shake = 0.0;
         self.note_t = 0.0;
         self.mark(DISPLAY);
@@ -1111,23 +1175,25 @@ impl Ui {
 
         // Taille du texte principal selon la place.
         let fonts = c.fonts;
+        // Les textes gardent la virgule du moteur. La langue change seulement ce qui est dessiné.
+        let [main, before, top, ghost, note] = [&self.main, &self.before, &self.top, &self.ghost, &self.note].map(|t| langue::numbers(t));
         let fit = |s: &str| {
             let w = fonts.measure(s, BIG, Regular);
             (BIG * (room / w.max(1.0)).min(1.0)).max(25.0)
         };
-        let target = fit(&self.main);
+        let target = fit(&main);
         self.fit.set(target);
         c.clip(x0, 44.0, room + 2.0, 150.0);
         if self.ghost_t < 1.0 {
             c.opacity = 1.0 - self.ghost_t;
-            let size = fit(&self.ghost);
-            c.text_right(&self.ghost, x1, main_y - 34.0 * ease(self.ghost_t), size, Regular, p.text, 1.0);
+            let size = fit(&ghost);
+            c.text_right(&ghost, x1, main_y - 34.0 * ease(self.ghost_t), size, Regular, p.text, 1.0);
             c.opacity = ease(self.ghost_t);
         }
-        if !self.top.is_empty() {
-            let from = fit(&self.top);
+        if !top.is_empty() {
+            let from = fit(&top);
             let s = lerp(from, SMALL, t);
-            c.text_right(&self.top, x1, lerp(main_y, top_y, t), s, Regular, mix(p.text, p.dim, t), 1.0);
+            c.text_right(&top, x1, lerp(main_y, top_y, t), s, Regular, mix(p.text, p.dim, t), 1.0);
         }
         let (y, s, color) = if self.top.is_empty() {
             (main_y, self.size, if self.ed.expr.is_empty() { mix(p.text, p.dim, 0.35) } else { p.text })
@@ -1138,20 +1204,20 @@ impl Ui {
         };
         let mut x = x1;
         if self.slide < 1.0 {
-            x += (c.measure(&self.main, s, Regular) - c.measure(&self.before, s, Regular)) * (1.0 - ease(self.slide));
+            x += (c.measure(&main, s, Regular) - c.measure(&before, s, Regular)) * (1.0 - ease(self.slide));
         }
         if self.shake < 1.0 {
             x += (self.shake * 22.0).sin() * 9.0 * (1.0 - self.shake);
         }
-        c.text_right(&self.main, x, y, s, Regular, color, 1.0);
+        c.text_right(&main, x, y, s, Regular, color, 1.0);
         c.opacity = 1.0;
         c.unclip();
 
         // Fondu à gauche quand le texte dépasse.
-        if c.measure(&self.main, s, Regular) > room + 1.0 {
+        if c.measure(&main, s, Regular) > room + 1.0 {
             fade_left(c, p, x0, main_y - 34.0, 46.0);
         }
-        if !self.top.is_empty() && c.measure(&self.top, SMALL, Regular) > room + 1.0 && t > 0.9 {
+        if !self.top.is_empty() && c.measure(&top, SMALL, Regular) > room + 1.0 && t > 0.9 {
             fade_left(c, p, x0, top_y - 18.0, 26.0);
         }
 
@@ -1160,11 +1226,11 @@ impl Ui {
         if self.copied > 0.0 {
             let t = ((1.4 - self.copied) / 0.16).min(1.0);
             c.opacity = (self.copied * 5.0).min(1.0) * ease(t);
-            c.text_right("Copié", x1, note_y + (1.0 - ease(t)) * 9.0, 16.0, Medium, p.op_ink, 1.0);
-        } else if self.error {
-            c.text_right(&self.note, x1, note_y + rise, 16.0, Medium, p.danger, 1.0);
-        } else if !self.note.is_empty() {
-            c.text_right(&self.note, x1, note_y + rise, SMALL + 1.0, Regular, p.accent, 1.0);
+            c.text_right(tr::CALCULATOR_COPIED.t(), x1, note_y + (1.0 - ease(t)) * 9.0, 16.0, Medium, p.op_ink, 1.0);
+        } else if let Some(e) = self.error {
+            c.text_right(e.message(), x1, note_y + rise, 16.0, Medium, p.danger, 1.0);
+        } else if !note.is_empty() {
+            c.text_right(&note, x1, note_y + rise, SMALL + 1.0, Regular, p.accent, 1.0);
         }
         c.opacity = 1.0;
     }
@@ -1175,7 +1241,7 @@ impl Ui {
             Act::Pin => self.pinned,
             Act::History => self.panel_open && self.kind == Panel::History,
             Act::Themes => self.panel_open && self.kind == Panel::Themes,
-            Act::Settings => self.panel_open && matches!(self.kind, Panel::Settings | Panel::Notes),
+            Act::Settings => self.panel_open && matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Languages),
             _ => false,
         };
         let close = k.act == Act::Close;
@@ -1233,10 +1299,10 @@ impl Ui {
         let y = y - (1.0 - self.pill) * 12.0;
         let quiet = mix(p.key_op, p.glow, self.pill_hover * 0.1);
         let (text, fill, ink) = match (&self.phase, &self.news) {
-            (Phase::Ready, Some(n)) => (format!("Installer {}", n.version), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
-            (Phase::Downloading(n), _) => (format!("{n} %"), p.key_op, p.op_ink),
-            (Phase::Installing, _) => ("Installation…".into(), p.key_op, p.op_ink),
-            (Phase::Failed, _) => ("Réessayer".into(), quiet, p.danger),
+            (Phase::Ready, Some(n)) => (tr::UPDATE_INSTALL_VERSION.with(&[("version", &n.version)]), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
+            (Phase::Downloading(n), _) => (tr::UPDATE_PERCENT.with(&[("percent", &n.to_string())]), p.key_op, p.op_ink),
+            (Phase::Installing, _) => (tr::UPDATE_INSTALLING.t().into(), p.key_op, p.op_ink),
+            (Phase::Failed, _) => (tr::COMMON_RETRY.t().into(), quiet, p.danger),
             _ => return,
         };
         c.rrect(x, y, w, h, h / 2.0, fill, self.pill);
@@ -1260,10 +1326,11 @@ impl Ui {
         let y = top + dy;
         c.rrect(0.0, y, W, H - top + 30.0, 18.0, p.panel, 1.0);
         let title = match self.kind {
-            Panel::History => "Historique",
-            Panel::Themes => "Thèmes",
-            Panel::Settings => "Paramètres",
-            Panel::Notes => "Historique des mises à jour",
+            Panel::History => tr::CALCULATOR_HISTORY.t(),
+            Panel::Themes => tr::MENU_THEMES.t(),
+            Panel::Settings => tr::MENU_SETTINGS.t(),
+            Panel::Notes => tr::MENU_VERSIONS.t(),
+            Panel::Languages => tr::SETTINGS_LANGUAGE.t(),
         };
         let mut x = PAD + 8.0;
         if let Some([rx, ry, rw, rh]) = self.return_rect() {
@@ -1281,7 +1348,7 @@ impl Ui {
             if self.hover == Some(Act::ForgetAll) {
                 c.rrect(fx, fy + dy, fw, fh, 9.0, p.danger, 0.14);
             }
-            c.text_center("Effacer", fx + fw / 2.0, fy + dy + 21.0, 14.0, Medium, p.danger, 1.0);
+            c.text_center(tr::CALCULATOR_CLEAR.t(), fx + fw / 2.0, fy + dy + 21.0, 14.0, Medium, p.danger, 1.0);
         }
 
         c.clip(0.0, self.list_y() + dy, W, self.list_h());
@@ -1289,6 +1356,7 @@ impl Ui {
             Panel::History => self.draw_history(c, p, dy),
             Panel::Themes => self.draw_themes(c, p, dy),
             Panel::Settings => self.draw_settings(c, p, dy),
+            Panel::Languages => self.draw_languages(c, p, dy),
             Panel::Notes => {
                 if let Some(s) = &self.sheet {
                     let (a, d) = self.arrive(0);
@@ -1310,7 +1378,7 @@ impl Ui {
     fn draw_history(&self, c: &mut Canvas, p: &Palette, dy: f32) {
         if self.history.is_empty() {
             let (a, d) = self.arrive(0);
-            c.text_center("Tes calculs arrivent ici", W / 2.0, PANEL_Y + dy + 190.0 + d, 16.0, Regular, p.dim, a);
+            c.text_center(tr::CALCULATOR_HISTORY_EMPTY.t(), W / 2.0, PANEL_Y + dy + 190.0 + d, 16.0, Regular, p.dim, a);
             return;
         }
         let first = (self.scroll / ITEM_H) as usize;
@@ -1325,8 +1393,8 @@ impl Ui {
                 c.rrect(8.0, iy + 1.0, W - 16.0, ITEM_H - 2.0, 11.0, p.key_op, 0.6);
             }
             let room = W - 2.0 * PAD - 16.0;
-            let (rx, val) = (W - PAD - 8.0, engine::format(*v));
-            c.text_right(&shorten(c, text, 14.0, room), rx, iy + 22.0, 14.0, Regular, p.dim, 1.0);
+            let (rx, val) = (W - PAD - 8.0, langue::numbers(&engine::format(*v)));
+            c.text_right(&shorten(c, &langue::numbers(text), 14.0, room), rx, iy + 22.0, 14.0, Regular, p.dim, 1.0);
             let vs = 24.0 * (room / c.measure(&val, 24.0, Regular)).min(1.0);
             c.text_right(&val, rx, iy + 49.0, vs, Regular, p.text, 1.0);
         }
@@ -1347,8 +1415,8 @@ impl Ui {
         let y = y + dy + d;
         c.opacity = a;
         c.rrect(x, y, w, h, 14.0, mix(p.key, p.glow, self.follow_hover * 0.09), 1.0);
-        c.text("Suivre Windows", x + 13.0, y + 21.0, 14.5, Medium, p.text, 1.0);
-        let pair = format!("{} la nuit, {} le jour", NAMES[self.prefs.dark], NAMES[self.prefs.light]);
+        c.text(tr::THEME_FOLLOW.t(), x + 13.0, y + 21.0, 14.5, Medium, p.text, 1.0);
+        let pair = tr::THEME_FOLLOW_PAIR.with(&[("dark", NAMES[self.prefs.dark].t()), ("light", NAMES[self.prefs.light].t())]);
         c.text(&pair, x + 13.0, y + 38.0, 11.5, Regular, p.dim, 1.0);
         Self::draw_switch(c, p, x + w - 12.0, y + h / 2.0, self.follow_t);
 
@@ -1367,7 +1435,7 @@ impl Ui {
             // Un liseré sépare la carte d'un panneau de la même couleur.
             c.rrect(x - 0.8, y - 0.8, w + 1.6, h + 1.6, 14.8, t.border, 0.55);
             c.rrect(x, y, w, h, 14.0, mix(t.bg_top, t.bg_bottom, 0.35), 1.0);
-            c.text(name, x + 13.0, y + 26.0, 14.0, Medium, t.text, 1.0);
+            c.text(name.t(), x + 13.0, y + 26.0, 14.0, Medium, t.text, 1.0);
             for (n, color) in [t.key, t.key_op, t.accent].into_iter().enumerate() {
                 let kx = x + 13.0 + n as f32 * 26.0;
                 c.rrect(kx - 0.7, y + 37.3, 22.4, 22.4, 7.7, t.border, 0.45);
@@ -1479,6 +1547,8 @@ fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32) {
         }
         Act::Ch(ch) => {
             let size = if k.style == Style::Digit { 24.0 } else { 21.0 };
+            // La touche décimale montre le signe de la langue.
+            let ch = if ch == ',' { langue::decimal() } else { ch };
             label(c, ch.encode_utf8(&mut [0; 4]), size, if k.style == Style::Digit { Regular } else { Medium });
         }
         Act::Paren => label(c, "( )", 20.0, Medium),

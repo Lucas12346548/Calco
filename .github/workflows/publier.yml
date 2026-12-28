@@ -4,7 +4,7 @@ name: Publier
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'build.rs', 'compiler.ps1', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
+    paths: ['src/**', 'installateur/**', 'assets/**', 'langues/**', 'CHANGEMENTS.md', 'essais/**', 'build.rs', 'compiler.ps1', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
   workflow_dispatch:
 
 permissions:
@@ -13,7 +13,7 @@ permissions:
 jobs:
   compiler:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 35
     env:
       # Version de Rust avec laquelle Calco est testé.
       RUST: 1.97.0
@@ -69,6 +69,9 @@ jobs:
       - name: Chaque fonction, à la souris et au clavier
         shell: pwsh
         run: ./essais/fonctions.ps1
+      - name: Français, anglais et espagnol
+        shell: pwsh
+        run: ./essais/langues.ps1
       - name: Écrans de l'installateur, annulation et coupures
         shell: pwsh
         run: ./essais/installateur.ps1
