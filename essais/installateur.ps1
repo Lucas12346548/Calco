@@ -58,7 +58,7 @@ Attendre 'bouton Lancer Calco' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
 if (-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw 'mauvais code de sortie' }
 
 # Bouton Parcourir : la fenêtre de Windows s'ouvre, s'annule, puis choisit un dossier.
-Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
+Get-Process Calco -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
 Vider
 $choisi = 'C:\Dossier choisi à la main'; New-Item -ItemType Directory -Force $choisi | Out-Null
 $titre = "Dossier d$([char]0x2019)installation de Calco"
@@ -85,7 +85,7 @@ Write-Host 'Parcourir, Tab, Espace et Entrée : bons.'
 Start-Process $setup '/S' -Wait
 
 # Dix installations silencieuses, chronométrées du lancement à la fin.
-Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
+Get-Process Calco -ErrorAction SilentlyContinue | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
 $tri = foreach ($i in 1..10) { (Measure-Command { $q = Start-Process $setup '/S' -PassThru -Wait }).TotalMilliseconds; if ($q.ExitCode) { throw 'code' } }
 $tri = $tri | Sort-Object
 Write-Host ("MESURE installation silencieuse : milieu {0:n0} ms, pire {1:n0} ms" -f $tri[5], $tri[9])
