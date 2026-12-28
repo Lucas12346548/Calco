@@ -27,7 +27,7 @@ fn zones_et_robustesse() {
                     ui.wheel((seed % 5) as f32 - 2.0);
                 }
                 3 => ui.set_phase(Phase::Downloading((seed % 100) as u8)),
-                4 => ui.set_news("1.4.0", vec![("fr".into(), "1. Une nouveauté assez longue pour passer sur plusieurs lignes du panneau.".into()), ("en".into(), "2. Another.".into())]),
+                4 => ui.set_news("1.4.0", &["1. Une nouveauté assez longue pour passer sur plusieurs lignes du panneau.", "2. Une autre."], &fonts),
                 5 => ui.set_system_light(seed & 64 == 0),
                 6 => {
                     ui.escape();
@@ -39,14 +39,10 @@ fn zones_et_robustesse() {
                 9..=11 => {
                     ui.act(Act::Ch(['1', '7', '+', '×', '÷', '0'][(seed % 6) as usize]));
                 }
-                13 if seed & 7 == 0 => ui.show_notes(&notes::all()[..1 + (seed >> 8 & 1) as usize]),
+                13 if seed & 7 == 0 => ui.show_notes(&notes::read(notes::SOURCE)[..1 + (seed >> 8 & 1) as usize]),
                 14 if seed & 1 == 0 => {
                     ui.act(if seed & 2 == 0 { Act::Notes } else { Act::Understood });
                 }
-                15 if seed & 3 == 0 => {
-                    ui.act([Act::Languages, Act::FollowLanguage, Act::Language((seed >> 9) as usize % langue::COUNT), Act::Return][(seed >> 5 & 3) as usize]);
-                }
-                16 if seed & 7 == 0 => ui.set_system_language([0x40C, 0x409, 0xC0A][(seed >> 5) as usize % 3], (0x80A, ".".into(), ",".into())),
                 12 => {
                     ui.pointer_leave();
                 }
@@ -111,7 +107,7 @@ fn chaque_theme() {
         ui.scroll = (Ui::card(i)[1] - 40.0).clamp(0.0, ui.max_scroll());
         ui.scroll_to = ui.scroll;
         let [x, y, ..] = ui.placed(Ui::card(i));
-        assert_eq!(click(&mut ui, x + 20.0, y + 20.0), Effect::Save, "{}", NAMES[i].t());
+        assert_eq!(click(&mut ui, x + 20.0, y + 20.0), Effect::Save, "{}", NAMES[i]);
         settle(&mut ui);
         assert_eq!(ui.palette(), THEMES[i]);
         assert_eq!(ui.prefs().theme, i);
@@ -140,6 +136,7 @@ fn suivre_windows() {
 
 #[test]
 fn parametres() {
+    let fonts = Fonts::load();
     let mut ui = Ui::new();
     ui.set_can_update(true);
     assert!(ui.settings.is_none());
@@ -153,15 +150,13 @@ fn parametres() {
     let (x, y) = at(&ui, 2);
     assert_eq!(click(&mut ui, x, y), Effect::Save);
     assert!(!ui.prefs().animations && !ui.motion());
-    ui.scroll = ui.max_scroll();
-    ui.scroll_to = ui.scroll;
     let (x, y) = at(&ui, 3);
     assert_eq!(click(&mut ui, x, y), Effect::Save);
     assert!(!ui.prefs().auto);
     let (x, y) = at(&ui, 4);
     assert_eq!(click(&mut ui, x, y), Effect::Check);
     assert_eq!(click(&mut ui, x, y), Effect::None, "une seule recherche à la fois");
-    ui.set_news("9.9.9", vec![("fr".into(), "1. Un point.".into())]);
+    ui.set_news("9.9.9", &["1. Un point."], &fonts);
     ui.scroll = ui.max_scroll();
     ui.scroll_to = ui.scroll;
     let (x, y) = at(&ui, 5);
@@ -203,7 +198,7 @@ fn fin_immediate() {
 /// La fenêtre des nouveautés : elle bloque ce qui est derrière, défile, se ferme et rend sa mémoire.
 #[test]
 fn fenetre_des_nouveautes() {
-    let all = notes::all();
+    let all = notes::read(notes::SOURCE);
     let mut ui = Ui::new();
     ui.show_notes(&[]);
     assert!(ui.modal.is_none(), "sans note, rien ne s'ouvre");
@@ -277,223 +272,9 @@ fn copie_impossible() {
     assert_eq!((ui.copy(), ui.clipboard_text()), (Effect::Copy, Ok("0".into())));
     ui.paste("5/0");
     assert_eq!(ui.copy(), Effect::None);
-    assert!(ui.error.is_some() && ui.copied == 0.0);
+    assert!(ui.error && ui.copied == 0.0);
     settle(&mut ui);
     ui.act(Act::Clear);
     ui.paste("5+");
     assert_eq!((ui.copy(), ui.clipboard_text()), (Effect::Copy, Ok("5".into())));
-}
-
-/// La langue suit Windows, se choisit à la main, change tout de suite et se garde.
-#[test]
-fn choix_de_la_langue() {
-    let id = |c: &str| langue::ALL[langue::by_code(c).unwrap()].windows_id;
-    let mexico = || (0x080A, ".".to_string(), ",".to_string());
-    let mut ui = Ui::new();
-    ui.set_system_language(0x0409, (0x0409, ".".into(), ",".into()));
-    assert_eq!((langue::language().code, tr::MENU_SETTINGS.t()), ("en", "Settings"));
-    ui.act(Act::Settings);
-    settle(&mut ui);
-    let [x, y, w, h] = ui.placed(ui.settings_rows().0[7].unwrap().1);
-    click(&mut ui, x + w / 2.0, y + h / 2.0);
-    settle(&mut ui);
-    assert!(ui.kind == Panel::Languages);
-    // Chaque langue de la liste, à la souris.
-    for (i, l) in langue::ALL.iter().enumerate() {
-        let [x, y, ..] = ui.placed(Ui::language_row(i));
-        assert_eq!(click(&mut ui, x + 40.0, y + 20.0), Effect::Save);
-        assert_eq!((langue::language().code, ui.prefs().language, ui.prefs().language_auto), (l.code, l.windows_id, false));
-    }
-    ui.escape();
-    settle(&mut ui);
-    assert!(ui.kind == Panel::Settings && langue::language().code == "es");
-    // Le choix est gardé, même si Windows est dans une autre langue.
-    let kept = ui.prefs();
-    let mut again = Ui::new();
-    langue::set(0);
-    again.set_system_language(0x040C, (0x040C, ",".into(), "\u{202f}".into()));
-    again.set_prefs(kept, false);
-    assert_eq!(langue::language().code, "es");
-    // Retour à la langue de Windows, puis arrêt du suivi sans changer de langue.
-    assert_eq!(again.act(Act::FollowLanguage), Effect::Save);
-    assert_eq!(langue::language().code, "fr");
-    again.act(Act::FollowLanguage);
-    assert_eq!((langue::language().code, again.prefs().language, again.prefs().language_auto), ("fr", id("fr"), false));
-    // Réglage abîmé : langue de Windows. Langue non traduite : français.
-    again.set_prefs(Prefs { language: 77, language_auto: false, ..Prefs::default() }, false);
-    assert_eq!(langue::language().code, "fr");
-    again.set_prefs(Prefs::default(), false);
-    again.set_system_language(0x0407, (0x0407, ",".into(), ".".into()));
-    assert_eq!((langue::language().code, langue::thousands()), ("fr", '\u{202f}'), "les nombres allemands ne passent pas en français");
-    // Espagnol du Mexique : mêmes textes, autres nombres.
-    again.set_system_language(0x080A, mexico());
-    assert_eq!((tr::MENU_SETTINGS.t(), langue::numbers("1\u{202f}234,5").as_str()), ("Ajustes", "1,234.5"));
-}
-
-/// Le même calcul donne la même valeur dans chaque langue. Seule l'écriture change.
-#[test]
-fn calculs_dans_chaque_langue() {
-    for (code, shown) in [("fr", "2469135,5"), ("en", "2469135.5"), ("es", "2469135,5")] {
-        let mut ui = Ui::new();
-        ui.act(Act::Language(langue::by_code(code).unwrap()));
-        for c in "1234567,75×2=".chars() {
-            ui.act(if c == '=' { Act::Equals } else { Act::Ch(c) });
-        }
-        assert_eq!(ui.clipboard_text(), Ok(shown.into()), "{code}");
-        // La touche décimale montre le même signe que le résultat.
-        settle(&mut ui);
-        crate::canvas::journal::take();
-        ui.draw(&mut Canvas::new(&mut vec![0; (W * H) as usize], W as i32, H as i32, 1.0, &Fonts::load()));
-        let keys = crate::canvas::journal::take();
-        assert!(keys.iter().any(|t| t.0 == if code == "en" { "." } else { "," }) && !keys.iter().any(|t| t.0 == if code == "en" { "," } else { "." }), "{code}");
-        assert_eq!(ui.history[0], ("1\u{202f}234\u{202f}567,75\u{2009}×\u{2009}2".into(), Val::D("2469135.50".parse().unwrap())), "{code}");
-        // Copié puis collé : même nombre.
-        let t = ui.clipboard_text().unwrap();
-        ui.act(Act::Clear);
-        ui.paste(&t);
-        assert_eq!(ui.clipboard_text(), Ok(shown.into()), "{code}");
-    }
-}
-
-/// Tous les écrans dans une langue : chaque texte dessiné, avec sa place.
-fn every_screen(code: &str) -> Vec<(&'static str, String, f32, f32)> {
-    use crate::canvas::journal;
-    let fonts = Fonts::load();
-    let mut buf = vec![0; (W * H) as usize];
-    let mut out: Vec<(&'static str, String, f32, f32)> = Vec::new();
-    let mut ui = Ui::new();
-    let mut shot = |name: &'static str, ui: &mut Ui| {
-        settle(ui);
-        // Du haut en bas du panneau.
-        for _ in 0..40 {
-            journal::take();
-            ui.draw(&mut Canvas::new(&mut buf, W as i32, H as i32, 1.0, &fonts));
-            settle(ui);
-            let texts = journal::take();
-            // Deux textes sur la même ligne ne se touchent pas, sauf chiffres et signes du clavier.
-            for (i, a) in texts.iter().enumerate() {
-                for b in &texts[i + 1..] {
-                    let words = |t: &str| t.chars().filter(|c| c.is_alphabetic()).count() > 2;
-                    if (a.3 - b.3).abs() < 6.0 && a.1 < b.2 && b.1 < a.2 && words(&a.0) && words(&b.0) && name != "nouveautés" {
-                        panic!("{code} · {name} : « {} » touche « {} »", a.0, b.0);
-                    }
-                }
-            }
-            out.extend(texts.into_iter().map(|(t, a, b, _)| (name, t, a, b)));
-            if !ui.wheel(-3.0) {
-                break;
-            }
-            settle(ui);
-        }
-    };
-    ui.act(Act::Language(langue::by_code(code).unwrap()));
-    ui.act(Act::History);
-    shot("historique vide", &mut ui);
-    ui.act(Act::History);
-    for t in ["1234567,5+1=", "5÷0=", "√−1=", "9^999=", "()="] {
-        ui.act(Act::Clear);
-        for c in t.chars() {
-            ui.act(if c == '=' { Act::Equals } else { Act::Ch(c) });
-        }
-        shot("calcul", &mut ui);
-    }
-    ui.act(Act::Clear);
-    ui.act(Act::Copy);
-    ui.copied = 1.0;
-    ui.draw(&mut Canvas::new(&mut vec![0; (W * H) as usize], W as i32, H as i32, 1.0, &Fonts::load()));
-    ui.act(Act::History);
-    shot("historique", &mut ui);
-    ui.act(Act::Themes);
-    shot("thèmes", &mut ui);
-    for can in [false, true] {
-        ui.set_can_update(can);
-        ui.set_checked(can.then_some([2026, 12, 24, 19, 10]));
-        ui.act(Act::Settings);
-        for (motion, p) in [
-            (true, Phase::Idle), (false, Phase::Checking), (true, Phase::UpToDate), (true, Phase::Offline), (true, Phase::Unreachable), (true, Phase::Ready),
-            (true, Phase::Downloading(42)), (true, Phase::Installing), (true, Phase::Failed),
-        ] {
-            if p == Phase::Ready && can {
-                ui.set_news("1.10.10", ["fr", "en", "es"].map(|l| (l.into(), format!("#{l}"))).into());
-            }
-            ui.set_system_motion(motion);
-            ui.set_phase(p);
-            ui.wheel(99.0);
-            shot("paramètres", &mut ui);
-        }
-        ui.act(Act::Follow);
-        shot("paramètres", &mut ui);
-        ui.act(Act::Follow);
-        ui.act(Act::Return);
-        settle(&mut ui);
-    }
-    ui.act(Act::Settings);
-    ui.act(Act::Languages);
-    shot("langues", &mut ui);
-    ui.act(Act::Return);
-    ui.act(Act::Notes);
-    shot("versions", &mut ui);
-    ui.act(Act::Return);
-    ui.act(Act::Return);
-    ui.show_notes(&notes::all()[..2]);
-    shot("nouveautés", &mut ui);
-    out
-}
-
-/// Aucun texte en dur : ce qui s'écrit pareil en français et ailleurs doit être un nom propre ou un nombre.
-/// Et aucun texte ne sort de la fenêtre, quelle que soit la langue.
-#[test]
-fn textes_de_chaque_ecran() {
-    let same = ["Calco", "Maquis", "Nord", "Sakura", "Français", "English", "Español", "1.10.10", "#"];
-    let french: std::collections::HashSet<String> = every_screen("fr").into_iter().map(|t| t.1).collect();
-    for l in langue::ALL.iter() {
-        let all = every_screen(l.code);
-        assert!(all.len() > 400);
-        for (screen, t, left, right) in &all {
-            assert!(*left >= 8.0 && *right <= W - 8.0 || *screen == "calcul", "{} · {screen} : « {t} » déborde, de {left} à {right}", l.code);
-            let letters = t.chars().filter(|c| c.is_alphabetic() && *c != 'π').count();
-            if l.code == "fr" || letters < 3 || !french.contains(t) || same.iter().any(|s| t.starts_with(s)) {
-                continue;
-            }
-            // Un mot commun aux deux langues est permis s'il vient bien des traductions ou des notes.
-            let known = [include_str!("../../langues/en.json"), include_str!("../../langues/es.json"), l.notes].iter().any(|f| f.contains(t.as_str()));
-            assert!(known, "{} · {screen} : « {t} » est en dur", l.code);
-        }
-    }
-}
-
-/// Les textes à côté d'un interrupteur ou dans un bouton tiennent dans leur place, dans chaque langue.
-#[test]
-fn place_des_textes() {
-    let fonts = Fonts::load();
-    let news = [("version", "1.10.10")];
-    let percent = [("percent", "100")];
-    for i in 0..langue::COUNT {
-        langue::set(i);
-        let mut rows: Vec<(String, f32, Weight, f32)> = Vec::new();
-        for (t, size, room) in [
-            (&tr::THEME_FOLLOW, 14.5, 236.0), (&tr::THEME_FOLLOW_ON, 11.5, 236.0), (&tr::THEME_FOLLOW_OFF, 11.5, 236.0), (&tr::SETTINGS_ANIMATIONS, 14.5, 236.0),
-            (&tr::SETTINGS_ANIMATIONS_HINT, 11.5, 236.0), (&tr::SETTINGS_ANIMATIONS_WINDOWS, 11.5, 236.0), (&tr::SETTINGS_LANGUAGE_FOLLOW, 14.5, 236.0),
-            (&tr::SETTINGS_LANGUAGE_FOLLOW_HINT, 11.5, 262.0), (&tr::UPDATE_AUTO, 14.5, 236.0), (&tr::UPDATE_AUTO_HINT, 11.5, 236.0), (&tr::MENU_VERSIONS, 14.5, 260.0),
-        ] {
-            rows.push((t.t().into(), size, Regular, room));
-        }
-        for t in [&tr::UPDATE_OFFLINE, &tr::UPDATE_UNREACHABLE, &tr::UPDATE_READY, &tr::UPDATE_RESTART, &tr::UPDATE_FAILED] {
-            rows.push((t.t().into(), 12.5, Regular, 290.0));
-        }
-        rows.push((tr::CALCULATOR_CLEAR.t().into(), 14.0, Medium, 66.0));
-        rows.push((tr::UPDATE_WHATS_NEW.with(&news), 14.0, Medium, 284.0));
-        rows.push((tr::UPDATE_DOWNLOAD_PERCENT.with(&percent), 14.0, Medium, 270.0));
-        for t in [tr::UPDATE_INSTALL_VERSION.with(&news), tr::UPDATE_INSTALLING.t().into(), tr::COMMON_RETRY.t().into(), tr::UPDATE_PERCENT.with(&percent)] {
-            rows.push((t, 12.0, Medium, 98.0));
-        }
-        for (dark, light) in [(14, 9), (15, 11)] {
-            let pair = [("dark", NAMES[dark].t()), ("light", NAMES[light].t())];
-            rows.push((tr::THEME_FOLLOW_PAIR.with(&pair), 11.5, Regular, 250.0));
-        }
-        for (t, size, w, room) in rows {
-            let is = fonts.measure(&t, size, w);
-            assert!(is <= room, "{} : « {t} » fait {is} pour {room}", langue::language().code);
-        }
-    }
 }

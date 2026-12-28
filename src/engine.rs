@@ -1,5 +1,4 @@
 //! Moteur de calcul. Décimal exact sur 28 chiffres, bascule en f64 si le nombre sort de cette plage.
-use crate::langue::{self, tr};
 use rust_decimal::prelude::*;
 
 /// Marque la place du dernier résultat dans une expression.
@@ -23,10 +22,10 @@ pub enum Error {
 impl Error {
     pub fn message(self) -> &'static str {
         match self {
-            Error::Syntax => tr::ERROR_SYNTAX.t(),
-            Error::DivZero => tr::ERROR_DIVIDE_BY_ZERO.t(),
-            Error::Domain => tr::ERROR_DOMAIN.t(),
-            Error::TooBig => tr::ERROR_TOO_BIG.t(),
+            Error::Syntax => "Calcul incomplet",
+            Error::DivZero => "Division par zéro impossible",
+            Error::Domain => "Pas de résultat réel",
+            Error::TooBig => "Nombre trop grand",
         }
     }
 }
@@ -691,7 +690,6 @@ impl Editor {
 }
 
 /// Retire les séparateurs de milliers d'un nombre écrit à la française ou à l'anglaise.
-/// « 1.234 » est ambigu : c'est mille en espagnol, un peu plus de un en anglais. La langue de Calco tranche.
 fn plain_number(t: &[char]) -> Vec<char> {
     if !t.iter().any(char::is_ascii_digit) {
         return Vec::new();
@@ -699,8 +697,7 @@ fn plain_number(t: &[char]) -> Vec<char> {
     let seps: Vec<usize> = (0..t.len()).filter(|&i| !t[i].is_ascii_digit()).collect();
     let both = seps.iter().any(|&i| t[i] == ',') && seps.iter().any(|&i| t[i] == '.');
     // Un seul séparateur, ou deux sortes : le dernier marque les décimales. Sinon, ce sont des milliers.
-    let thousand = |&i: &usize| t[i] == langue::thousands() && (1..4).contains(&i) && t.len() - i == 4 && t[0] != '0';
-    let decimal = seps.last().copied().filter(|i| both || seps.len() == 1 && !thousand(i));
+    let decimal = seps.last().copied().filter(|_| both || seps.len() == 1);
     (0..t.len()).filter(|&i| t[i].is_ascii_digit() || Some(i) == decimal).map(|i| if t[i].is_ascii_digit() { t[i] } else { ',' }).collect()
 }
 
@@ -819,29 +816,6 @@ mod tests {
             let mut ed = Editor::default();
             ed.paste(&plain(v).replace('−', "-"));
             assert_eq!(plain(eval(&ed.expr, Val::F(0.0)).unwrap()), plain(v), "{e}");
-        }
-    }
-
-    /// Un nombre collé suit la langue. Le calcul, lui, ne change jamais.
-    #[test]
-    fn langues() {
-        let paste = |t: &str| {
-            let mut ed = Editor::default();
-            ed.paste(t);
-            ed.expr.iter().collect::<String>()
-        };
-        for (code, rows) in [
-            ("fr", [("1.234", "1,234"), ("1,234", "1,234"), ("1,5", "1,5"), ("1.234.567", "1234567")]),
-            ("en", [("1,234", "1234"), ("1.234", "1,234"), ("1,5", "1,5"), ("0,125", "0,125")]),
-            ("es", [("1.234", "1234"), ("1,234", "1,234"), ("12.500", "12500"), ("0.5", "0,5")]),
-        ] {
-            langue::set(langue::by_code(code).unwrap());
-            for (t, r) in rows {
-                // « 0,125 » n'est jamais un millier.
-                assert_eq!(paste(t), r, "{code} : {t}");
-            }
-            assert_eq!(calc("1234.5*2+0.1"), "2469,1", "{code}");
-            assert!(!Error::Syntax.message().is_empty());
         }
     }
 

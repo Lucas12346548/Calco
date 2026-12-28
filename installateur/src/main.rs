@@ -1,5 +1,5 @@
 //! Installateur de Calco. Le même programme, sans paquet, est le désinstallateur.
-//! /LANGUE fr, en ou es : impose une langue. /S : sans fenêtre. /D dossier : autre dossier. /RELANCER : rouvre Calco à la fin d'une mise à jour.
+//! /S : sans fenêtre. /D dossier : autre dossier. /RELANCER : rouvre Calco à la fin d'une mise à jour.
 #![windows_subsystem = "windows"]
 
 #[cfg(windows)]
@@ -19,7 +19,6 @@ fn main() {
 mod win {
     use crate::travail::{self, Fail, Job, wide};
     use calco_core::canvas::Fonts;
-    use calco_core::langue::{self, tr};
     use pose::ecran::{Act, Facts, Page, Screen, backdrop};
     use pose::fond::{H, W};
     use pose::paquet::{self, Pack};
@@ -179,9 +178,7 @@ mod win {
             let window = hwnd as usize;
             let (folder, pack) = (self.folder.clone(), self.pack.clone());
             let (desktop, start_menu, erase) = (self.screen.desktop, self.screen.start_menu, self.screen.erase);
-            let language = langue::current();
             std::thread::spawn(move || {
-                langue::set(language);
                 let tell = |n| {
                     if let Ok(mut q) = NEWS.lock() {
                         q.push(n);
@@ -236,8 +233,6 @@ mod win {
         let Ok(me) = std::env::current_exe() else { return 1 };
         // Pour les essais : /ECHELLE 200 dessine comme sur un écran réglé à 200 %.
         let scale = value("/ECHELLE").and_then(|s| s.parse().ok());
-        // /LANGUE en : impose une langue.
-        langue::set(value("/LANGUE").and_then(|c| langue::by_code(&c)).unwrap_or_else(travail::language));
         let pack = std::fs::read(&me).ok().and_then(paquet::open);
 
         if pack.is_none() {
@@ -247,7 +242,7 @@ mod win {
                     return !travail::move_to_temp(&me, silent) as i32;
                 }
                 if !silent {
-                    let (t, c) = (wide(tr::INSTALLER_ERROR_DAMAGED.t()), wide("Calco"));
+                    let (t, c) = (wide("Cet installateur est abîmé. Téléchargez le de nouveau."), wide("Calco"));
                     unsafe { MessageBoxW(null_mut(), t.as_ptr(), c.as_ptr(), MB_ICONERROR) };
                 }
                 return 1;

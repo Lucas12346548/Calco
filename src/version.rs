@@ -28,7 +28,7 @@ pub struct Sheet {
     pub version: String,
     pub size: usize,
     pub sha256: [u8; 32],
-    /// Lignes des nouveautés, telles quelles : « note= » en français, « note.en= » en anglais.
+    /// Les nouveautés, une par ligne « note= ».
     pub notes: Vec<String>,
 }
 
@@ -45,7 +45,7 @@ pub fn read_sheet(text: &str) -> Option<Sheet> {
     for (i, b) in sha256.iter_mut().enumerate() {
         *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
     }
-    let notes = text.lines().map(str::trim).filter(|l| l.starts_with("note=") || l.starts_with("note.")).take(200).map(|n| n.chars().take(320).collect()).collect();
+    let notes = text.lines().filter_map(|l| l.trim().strip_prefix("note=")).take(20).map(|n| n.chars().take(300).collect()).collect();
     Some(Sheet { version: version.into(), size, sha256, notes })
 }
 
@@ -67,9 +67,9 @@ mod tests {
     #[test]
     fn fiche() {
         let h = "ab".repeat(32);
-        let s = read_sheet(&format!("version=2.0.1\r\nsize=1234\r\nsha256={h}\r\nnote=1. Un thème.\r\nnote.en=A button.\r\n")).unwrap();
+        let s = read_sheet(&format!("version=2.0.1\r\nsize=1234\r\nsha256={h}\r\nnote=1. Un thème.\r\nnote=2. Un bouton.\r\n")).unwrap();
         assert_eq!((s.version.as_str(), s.size, s.sha256), ("2.0.1", 1234, [0xab; 32]));
-        assert_eq!(s.notes, ["note=1. Un thème.", "note.en=A button."]);
+        assert_eq!(s.notes, ["1. Un thème.", "2. Un bouton."]);
         assert!(read_sheet(&format!("version=2.0.1\nsize=0\nsha256={h}")).is_none());
         assert!(read_sheet("version=2.0.1\nsize=12\nsha256=abcd").is_none());
         assert!(read_sheet("<html>").is_none());

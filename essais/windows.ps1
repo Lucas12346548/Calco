@@ -14,7 +14,6 @@ function Code($argument) {
     $p.ExitCode
 }
 
-# Calco reste ici dans la langue de ce Windows, l'anglais : il doit la trouver seul après une mise à jour.
 # Les anciennes versions déjà installées doivent être remplacées proprement, Calco ouvert, avec les mots que leur mise à jour envoie.
 $cles = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $bureau = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Calco.lnk'
@@ -34,7 +33,7 @@ foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/V
     if ($p.ExitCode -ne 0 -or (Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "mise à jour depuis la $($v[0]) : code $($p.ExitCode)" }
     if (-not $vieux.HasExited) { throw 'l ancien Calco est resté ouvert' }
     Attendre 'réouverture' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
-    Attendre 'notes de version après la mise à jour' 5 { [Mes]::Title((Fenetre 'CalcoWindow')) -eq (Texte 'en' 'notes.window_title').Replace('{version}', $version) }
+    Attendre 'notes de version après la mise à jour' 5 { [Mes]::Title((Fenetre 'CalcoWindow')) -eq "Calco $version : quoi de neuf" }
     Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
     if ((Get-ItemProperty 'HKCU:\Software\Calco').Theme -ne 5) { throw 'le thème est perdu' }
     $f = Get-ItemProperty "$cles\Calco"
@@ -96,8 +95,7 @@ try {
     $h = Fenetre 'CalcoWindow'
     [void][Mes]::SetForegroundWindow($h)
     [Mes]::Click($h, 135, 23); Start-Sleep 1
-    [Mes]::Key($h, 0x23); Start-Sleep 1
-    [Mes]::Click($h, 170, 463); Start-Sleep 3
+    [Mes]::Click($h, 170, 460); Start-Sleep 3
     Photo $h (Join-Path $PWD 'maj-trouvee.png')
     if ((Get-ItemProperty 'HKCU:\Software\Calco').Disponible -ne 9000000) { throw 'le bouton Vérifier maintenant ne marche pas' }
     [Mes]::Click($h, 207, 23)

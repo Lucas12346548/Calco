@@ -29,10 +29,6 @@ jobs:
         run: ./essais/fonctions.ps1
       - shell: pwsh
         if: always()
-        timeout-minutes: 8
-        run: ./essais/langues.ps1
-      - shell: pwsh
-        if: always()
         timeout-minutes: 9
         run: ./essais/installateur.ps1
       - name: Captures, en texte dans le journal
@@ -40,50 +36,6 @@ jobs:
         if: always()
         run: |
           foreach ($f in Get-ChildItem captures/*.png, maj-trouvee.png -ErrorAction SilentlyContinue) {
-            $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = 0
-            for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $($f.Name) $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ }
-          }
-
-  # Un Windows vraiment en français, en espagnol ou en allemand : Calco doit trouver sa langue seul.
-  detection:
-    runs-on: windows-latest
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { pays: fr-FR, attendu: fr, decimale: ',' }
-          - { pays: es-ES, attendu: es, decimale: ',' }
-          - { pays: es-MX, attendu: es, decimale: '.' }
-          - { pays: de-DE, attendu: fr, decimale: ',' }
-    steps:
-      - uses: actions/checkout@v4
-      - shell: pwsh
-        run: ./compiler.ps1
-      - name: Mettre Windows dans cette langue
-        shell: powershell
-        timeout-minutes: 25
-        run: |
-          $l = '${{ matrix.pays }}'
-          Install-Language $l | Out-String | Write-Host
-          Set-Culture $l
-          Set-WinUserLanguageList $l -Force
-          Set-WinUILanguageOverride $l
-          Set-ItemProperty 'HKCU:\Control Panel\Desktop' PreferredUILanguages -Type MultiString -Value $l
-          reg query "HKCU\Control Panel\Desktop" /v PreferredUILanguages
-          reg query "HKLM\SYSTEM\CurrentControlSet\Control\MUI\UILanguages"
-      - name: Langue vue par un nouveau programme
-        shell: pwsh
-        run: |
-          Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public static class U { [DllImport("kernel32.dll")] public static extern ushort GetUserDefaultUILanguage(); }'
-          "Langue de Windows : {0:x4}, région $((Get-Culture).Name)" -f [U]::GetUserDefaultUILanguage()
-      - shell: pwsh
-        run: ./essais/langues.ps1 -Windows '${{ matrix.attendu }}' -Decimale '${{ matrix.decimale }}'
-      - name: Captures
-        shell: pwsh
-        if: always()
-        run: |
-          foreach ($f in Get-ChildItem captures/premier*.png, captures/echec*.png -ErrorAction SilentlyContinue) {
             $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = 0
             for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $($f.Name) $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ }
           }

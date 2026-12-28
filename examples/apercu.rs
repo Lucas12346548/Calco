@@ -42,16 +42,16 @@ fn main() {
     ui.act(Act::History);
     keys(&mut ui, "19.99*3");
     ui.set_can_update(true);
-    ui.set_checked(Some([2026, 12, 24, 19, 10]));
+    ui.set_checked("24/12/2026 à 19:10".into());
     ui.act(Act::Settings);
     while ui.tick(0.016) {}
     shot("parametres", 2.0, &ui);
-    ui.set_news("1.3.0", ["Dix nouveaux thèmes.", "Un bouton Paramètres à côté de l'épingle.", "Beaucoup moins de processeur."].map(|n| ("fr".into(), n.into())).into());
+    ui.set_news("1.3.0", &["1. Dix nouveaux thèmes.", "2. Un bouton Paramètres à côté de l'épingle.", "3. Beaucoup moins de processeur."], &fonts);
     ui.wheel(-9.0);
     while ui.tick(0.016) {}
     shot("mise-a-jour", 2.0, &ui);
     // Fenêtre des nouveautés et historique des versions.
-    let all = calco_core::notes::all();
+    let all = calco_core::notes::read(calco_core::notes::SOURCE);
     for (name, theme, n) in [("nouveautes", 0, 1), ("nouveautes-clair", 6, 2)] {
         let mut ui = Ui::new();
         ui.set_prefs(Prefs { theme, ..Prefs::default() }, false);
@@ -64,37 +64,6 @@ fn main() {
     ui.act(Act::Notes);
     while ui.tick(0.016) {}
     shot("versions", 2.0, &ui);
-    // Chaque langue.
-    for l in calco_core::langue::ALL.iter().enumerate() {
-        let mut ui = Ui::new();
-        ui.set_can_update(true);
-        ui.set_checked(Some([2026, 12, 24, 19, 10]));
-        ui.act(Act::Language(l.0));
-        keys(&mut ui, "1234567,5*2");
-        let mut save = |name: &str, ui: &mut Ui| {
-            while ui.tick(0.016) {}
-            shot(&format!("{}-{name}", l.1.code), 2.0, ui);
-        };
-        save("calcul", &mut ui);
-        ui.act(Act::Settings);
-        save("parametres", &mut ui);
-        ui.set_phase(Phase::UpToDate);
-        ui.wheel(-99.0);
-        save("parametres-bas", &mut ui);
-        ui.act(Act::Languages);
-        save("langues", &mut ui);
-        ui.act(Act::Return);
-        ui.act(Act::Notes);
-        save("versions", &mut ui);
-        ui.act(Act::Return);
-        ui.act(Act::Return);
-        ui.act(Act::Themes);
-        save("themes", &mut ui);
-        ui.act(Act::Return);
-        ui.show_notes(&calco_core::notes::all()[..1]);
-        save("nouveautes", &mut ui);
-    }
-    calco_core::langue::set(0);
     // Un Calco par thème.
     for i in 0..calco_core::theme::COUNT {
         let mut ui = Ui::new();

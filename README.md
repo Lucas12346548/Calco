@@ -13,7 +13,7 @@
 
 <p align="center"><a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-ff9150?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#langues">Langues</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
+<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
 
 <p align="center"><img src="images/demo.gif" width="340" alt="Calco calcule un prix, enlève 10 % et ouvre l'historique"></p>
 
@@ -40,8 +40,7 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier.
 6. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
 7. Fenêtre épinglée au dessus des autres.
 8. Copier et coller un calcul entier.
-9. Français, anglais et espagnol. Calco prend la langue de Windows.
-10. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
+9. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![Calco pendant la frappe, après le résultat, avec l'historique et avec les paramètres](images/ecrans.png)
 
@@ -58,7 +57,7 @@ Pour vérifier le fichier, compare le résultat de `Get-FileHash` avec l'emprein
 
 **Désinstaller** : Paramètres de Windows, Applications, Calco. La fenêtre te demande si tu veux aussi effacer tes réglages.
 
-**Sans fenêtre** : `/S` installe en silence, `/S /D "C:\Mon dossier"` choisit le dossier. `/LANGUE en` impose une langue à l'installateur.
+**Sans fenêtre** : `/S` installe en silence, `/S /D "C:\Mon dossier"` choisit le dossier.
 
 ## Calculer
 
@@ -82,18 +81,7 @@ Clique sur l'engrenage à côté de l'épingle, ou appuie sur S. Échap ferme le
 1. Thème.
 2. Suivre Windows : un thème le jour, un autre la nuit.
 3. Animations.
-4. Langue : celle de Windows, ou celle que tu choisis.
-5. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
-
-## Langues
-
-![Les paramètres en anglais, un calcul en espagnol et les nouveautés en anglais](images/langues.png)
-
-Calco et son installateur parlent français, anglais et espagnol. Au premier lancement, Calco prend la langue de Windows. Si Windows est dans une autre langue, il s'ouvre en français.
-
-Pour changer, ouvre les paramètres, ligne "Langue". Le changement est immédiat et Calco garde ton choix. L'interrupteur "Langue de Windows" revient à la langue du PC.
-
-Les nombres suivent la langue : `1 234,5` en français, `1,234.5` en anglais, `1.234,5` en espagnol. Si ta région Windows utilise d'autres signes pour la même langue, comme au Mexique, Calco prend ceux de ta région. Les résultats sont les mêmes partout.
+4. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
 
 ## Thèmes
 
@@ -120,7 +108,7 @@ Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix. Av
 | Ctrl + C | copier le résultat |
 | Ctrl + V | coller un calcul |
 
-En français et en espagnol, le point et la virgule marchent tous les deux. En anglais, le point est la décimale et la virgule est ignorée, comme dans `1,234.5`.
+Le point et la virgule marchent tous les deux.
 
 ## Mise à jour
 
@@ -191,20 +179,10 @@ Sous Windows, installe [Rust](https://rustup.rs) et Visual Studio Build Tools av
 
 Les fichiers arrivent dans `dist`. Pour le programme seul, `cargo build --release` suffit. Les tests se lancent avec `cargo test --lib`.
 
-## Ajouter une langue
-
-Tous les textes sont dans `langues`, un fichier par langue. Une clé absente ou en trop arrête la compilation.
-
-1. Copie `langues/en.json` sous un nouveau code, par exemple `it.json`, et traduis les valeurs. Garde les mots entre accolades, comme `{version}`.
-2. Mets dans `language.windows_id` le numéro de la langue chez Windows, sans la région. L'italien est 16.
-3. Copie `langues/notes.en.md` en `langues/notes.it.md` et traduis les notes de version.
-
-Lance ensuite `cargo test --lib` ici et dans `installateur` : les tests dessinent chaque écran dans chaque langue et refusent un texte qui déborde ou resté en français.
-
 ## Publier une version
 
 1. Change le numéro dans `Cargo.toml` et `installateur/Cargo.toml`, puis lance `cargo check` dans les deux dossiers pour mettre à jour les fichiers `Cargo.lock`.
-2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`, rangés par catégorie. Calco, la page de la version et Discord lisent ce fichier. Un test refuse une note mal écrite ou absente. Traduis les mêmes lignes dans `langues/notes.en.md` et `langues/notes.es.md`.
+2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`, rangés par catégorie. Calco, la page de la version et Discord lisent ce fichier. Un test refuse une note mal écrite ou absente.
 3. Envoie les changements sur la branche `main`.
 
 GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version, puis l'annonce sur Discord. Si un essai échoue, rien ne sort. Une version déjà publiée n'est pas remplacée.
@@ -217,7 +195,6 @@ L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dé
 | --- | --- |
 | `src` | la calculatrice et son programme de mise à jour |
 | `installateur` | l'installateur et le désinstallateur, en Rust |
-| `langues` | les textes de Calco et de l'installateur, dans chaque langue |
 | `assets` | l'icône, la police et le manifeste |
 | `images` | la bannière, le logo et les captures de cette page |
 | `essais` | les essais et les mesures lancés sur Windows |

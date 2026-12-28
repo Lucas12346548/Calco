@@ -36,7 +36,6 @@ Remove-Item $cle -Recurse -ErrorAction SilentlyContinue
 Lancer
 if ([Mes]::Title($h) -ne 'Calco' -or (Valeur 'NotesVues') -ne $numero) { throw "première installation : $([Mes]::Title($h))" }
 Quitter
-Langue 'fr'
 $cas = @(
     @{ nom = 'depuis la version précédente, bouton'; avant = { Regler 'NotesVues' 1003000 }; fermer = $null }
     @{ nom = 'depuis la 1.2.0, Échap'; avant = { Regler 'NotesVues' 1002000 }; fermer = $echap }
@@ -118,15 +117,13 @@ Write-Host 'Les 18 thèmes : bons.'
 
 # Paramètres : chaque interrupteur est gardé, l'historique des versions s'ouvre et revient.
 Clic 135 23; Start-Sleep -Milliseconds 500; Photo $h "$Captures/parametres.png"
-foreach ($r in @(@('SuivreWindows', 190), @('Animations', 238), @('LangueAuto', 374), @('Auto', 327))) {
-    if ($r[0] -eq 'Auto') { [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 800 }
+foreach ($r in @(@('SuivreWindows', 190), @('Animations', 238), @('Auto', 326))) {
     $avant = Valeur $r[0]; Clic 290 $r[1]; $apres = Valeur $r[0]; Clic 290 $r[1]
     if ($apres -eq $avant -or (Valeur $r[0]) -ne $avant) { throw "interrupteur $($r[0]) : $avant, $apres" }
 }
-Langue 'fr'
-Clic 170 544; Start-Sleep -Milliseconds 600; [void][Mes]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 300; Photo $h "$Captures/versions.png"
+Clic 170 543; Start-Sleep -Milliseconds 600; [void][Mes]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 300; Photo $h "$Captures/versions.png"
 [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 700; Photo $h "$Captures/versions-fin.png"
-Clic 27 70; Start-Sleep -Milliseconds 500; [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 800; $avant = Valeur 'Auto'; Clic 290 327
+Clic 27 70; Start-Sleep -Milliseconds 500; $avant = Valeur 'Auto'; Clic 290 326
 if ((Valeur 'Auto') -eq $avant) { throw 'la flèche de l historique des versions ne revient pas aux paramètres' }
 Regler 'Auto' 0; Touches $echap
 Quitter; Lancer

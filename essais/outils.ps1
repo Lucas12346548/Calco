@@ -69,15 +69,6 @@ function Attendre($quoi, $secondes, $test) {
         Start-Sleep -Milliseconds 100
     }
 }
-# Le Windows de GitHub est en anglais. Cette fonction impose une langue à Calco et à son installateur.
-$langues = [ordered]@{ fr = 12; en = 9; es = 10 }
-function Langue($code) {
-    if (-not (Test-Path 'HKCU:\Software\Calco')) { New-Item -Force 'HKCU:\Software\Calco' | Out-Null }
-    New-ItemProperty -Force 'HKCU:\Software\Calco' -Name LangueAuto -PropertyType DWord -Value 0 | Out-Null
-    New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Langue -PropertyType DWord -Value $langues[$code] | Out-Null
-}
-# Texte de l'application, lu dans son fichier de langue.
-function Texte($code, $nom) { (Get-Content -Raw -Encoding utf8 "$PSScriptRoot/../langues/$code.json" | ConvertFrom-Json).$nom }
 function Fenetre($classe) { [Mes]::FindWindow($classe, [NullString]::Value) }
 function Photo($h, $fichier) {
     $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r)
