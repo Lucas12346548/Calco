@@ -52,7 +52,7 @@ jobs:
   essai:
     needs: compiler
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -66,6 +66,9 @@ jobs:
       - name: Installation, RAM et mise à jour
         shell: pwsh
         run: ./essais/windows.ps1
+      - name: Chaque fonction, à la souris et au clavier
+        shell: pwsh
+        run: ./essais/fonctions.ps1
       - name: Écrans de l'installateur, annulation et coupures
         shell: pwsh
         run: ./essais/installateur.ps1

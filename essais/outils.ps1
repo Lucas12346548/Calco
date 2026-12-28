@@ -28,6 +28,20 @@ public static class Mes {
   public static void Animations() { SystemParametersInfo(0x1043, 0, (IntPtr)1, 3); }
   public static bool Topmost(IntPtr h) { return (GetWindowLong(h, -20) & 8) != 0; }
   public static void ColorsChanged() { IntPtr r; SendMessageTimeout((IntPtr)0xffff, 0x1A, IntPtr.Zero, "ImmersiveColorSet", 2, 2000, out r); }
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] static extern int GetGuiResources(IntPtr p, int k);
+  public static int Gdi(IntPtr p) { return GetGuiResources(p, 0) + GetGuiResources(p, 1); }
+  // Clics, touches et molette au hasard, partout sauf sur Réduire et Fermer.
+  public static int Monkey(IntPtr h, int seconds, int seed) {
+    var a = new Random(seed); var s = Stopwatch.StartNew(); int n = 0; string k = "0123456789+-*/^(),%prhts=\r\b\x1b";
+    while (s.Elapsed.TotalSeconds < seconds) {
+      int q = a.Next(10);
+      if (q < 4) { int y = a.Next(8, 572), x = a.Next(8, y < 46 ? 150 : 332); Move(h, x, y); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(a.Next(12)); mouse_event(4,0,0,0,UIntPtr.Zero); }
+      else if (q < 8) PostMessage(h, 0x102, (IntPtr)k[a.Next(k.Length)], IntPtr.Zero);
+      else if (q < 9) PostMessage(h, 0x20A, (IntPtr)((a.Next(-3, 4) * 120) << 16), IntPtr.Zero);
+      else PostMessage(h, 0x100, (IntPtr)new[] { 0x21, 0x22, 0x23, 0x24, 0x26, 0x28, 0x2E, 0x78 }[a.Next(8)], IntPtr.Zero);
+      Thread.Sleep(a.Next(25)); n++; }
+    return n; }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   // Temps en millisecondes avant que la fenêtre soit visible.
   public static double Wait(string c, Stopwatch s, int max) { while (s.ElapsedMilliseconds < max) { var h = FindWindow(c, null); if (h != IntPtr.Zero && IsWindowVisible(h)) return s.Elapsed.TotalMilliseconds; Thread.SpinWait(2000); } return -1; }

@@ -2,10 +2,14 @@
 use crate::canvas::{Canvas, Fonts, Weight, mix};
 use crate::engine::{self, Editor, Val};
 use crate::theme::{COUNT, DEFAULT_DARK, DEFAULT_LIGHT, NAMES, Palette, THEMES, is_light};
+use crate::notes::{self, Release};
+use notes_view::{Modal, Sheet};
 use settings::Settings;
 use std::cell::Cell;
 use Weight::{Medium, Regular};
 
+#[path = "ui/notes.rs"]
+mod notes_view;
 mod settings;
 
 pub const W: f32 = 340.0;
@@ -47,6 +51,12 @@ pub enum Act {
     Animations,
     Auto,
     Check,
+    /// Historique des mises à jour.
+    Notes,
+    /// Bouton « J'ai compris » de la fenêtre des nouveautés.
+    Understood,
+    /// Sa croix.
+    Dismiss,
     Pin,
     Minimize,
     Close,
@@ -140,6 +150,7 @@ enum Panel {
     History,
     Themes,
     Settings,
+    Notes,
 }
 
 pub struct Ui {
@@ -186,6 +197,10 @@ pub struct Ui {
     follow_hover: f32,
     /// Existe seulement quand les paramètres sont ouverts.
     settings: Option<Box<Settings>>,
+    /// Toutes les versions, quand leur historique est ouvert.
+    sheet: Option<Box<Sheet>>,
+    /// Fenêtre des nouveautés, après une mise à jour.
+    modal: Option<Box<Modal>>,
     /// Le choix du thème a été ouvert depuis les paramètres.
     from_settings: bool,
     scroll: f32,
@@ -337,6 +352,8 @@ impl Ui {
             follow_t: 0.0,
             follow_hover: 0.0,
             settings: None,
+            sheet: None,
+            modal: None,
             from_settings: false,
             scroll: 0.0,
             scroll_to: 0.0,
@@ -397,7 +414,7 @@ impl Ui {
     }
     /// Haut du panneau ouvert.
     fn top(&self) -> f32 {
-        if self.kind == Panel::Settings { SETTINGS_Y } else { PANEL_Y }
+        if matches!(self.kind, Panel::Settings | Panel::Notes) { SETTINGS_Y } else { PANEL_Y }
     }
     fn list_y(&self) -> f32 {
         self.top() + HEAD
@@ -412,7 +429,8 @@ impl Ui {
         match self.kind {
             Panel::History => self.history.len() as f32 * ITEM_H,
             Panel::Themes => 62.0 + COUNT.div_ceil(2) as f32 * 80.0,
-            Panel::Settings => self.settings_rows().1,
+            Panel::Settings => self.settings_rows().2,
+            Panel::Notes => self.sheet.as_ref().map_or(0.0, |s| s.h),
         }
     }
     fn max_scroll(&self) -> f32 {
@@ -422,7 +440,7 @@ impl Ui {
         [W - PAD - 66.0, PANEL_Y + 8.0, 70.0, 32.0]
     }
     fn return_rect(&self) -> Option<[f32; 4]> {
-        let arrow = self.kind == Panel::Settings || (self.kind == Panel::Themes && self.from_settings);
+        let arrow = matches!(self.kind, Panel::Settings | Panel::Notes) || (self.kind == Panel::Themes && self.from_settings);
         arrow.then(|| [PAD - 4.0, self.top() + 9.0, 34.0, 30.0])
     }
 
@@ -512,6 +530,19 @@ impl Ui {
         self.news = Some(Box::new(News { version: version.into(), lines }));
         self.set_phase(Phase::Ready);
     }
+    /// Montre les nouveautés au dessus de Calco. Sans note, rien ne s'ouvre.
+    pub fn show_notes(&mut self, news: &[Release]) {
+        if !news.is_empty() {
+            self.modal = Some(Box::new(Modal::new(news)));
+            self.mark_all();
+            self.set_hover(None);
+            self.down = None;
+        }
+    }
+    /// La fenêtre des nouveautés est ouverte.
+    pub fn notes_open(&self) -> bool {
+        self.modal.as_ref().is_some_and(|m| m.open)
+    }
     pub fn forget_news(&mut self) {
         self.news = None;
     }
@@ -542,6 +573,11 @@ impl Ui {
     }
 
     fn hit(&self, x: f32, y: f32) -> Option<Act> {
+        if let Some(m) = self.modal.as_ref().filter(|m| m.open) {
+            // Derrière la fenêtre des nouveautés, seuls Réduire et Fermer répondent.
+            let bar = || self.keys.iter().find(|k| matches!(k.act, Act::Minimize | Act::Close) && inside(k.r, x, y)).map(|k| k.act);
+            return m.hit(x, y).or_else(bar);
+        }
         if self.pill_shown() && matches!(self.phase, Phase::Ready | Phase::Failed) && inside(Self::pill_rect(), x, y) {
             return Some(Act::Update);
         }
@@ -566,6 +602,7 @@ impl Ui {
             Panel::Themes if inside(Self::FOLLOW, x, ly) => Some(Act::Follow),
             Panel::Themes => (0..COUNT).find(|&i| inside(Self::card(i), x, ly)).map(Act::Theme),
             Panel::Settings => self.settings_rows().0.into_iter().flatten().find(|(_, r)| inside(*r, x, ly)).map(|(a, _)| a),
+            Panel::Notes => None,
             Panel::History => {
                 let i = (ly / ITEM_H) as usize;
                 (x > 8.0 && x < W - 8.0 && i < self.history.len()).then_some(Act::Item(i))
@@ -575,6 +612,9 @@ impl Ui {
 
     /// Vrai si le point sert à déplacer la fenêtre.
     pub fn is_drag_zone(&self, x: f32, y: f32) -> bool {
+        if let Some(m) = self.modal.as_ref().filter(|m| m.open) {
+            return y < 60.0 && self.hit(x, y).is_none() && !m.covers(x, y);
+        }
         y < 60.0 && self.hit(x, y).is_none() && !(self.panel_open && y >= self.top())
     }
 
@@ -636,6 +676,9 @@ impl Ui {
         }
     }
     pub fn wheel(&mut self, notches: f32) -> bool {
+        if let Some(m) = self.modal.as_mut().filter(|m| m.open) {
+            return m.scroll_by(-notches * 72.0);
+        }
         let to = (self.scroll_to - notches * 72.0).clamp(0.0, self.max_scroll());
         let moves = self.panel_open && to != self.scroll_to;
         if moves {
@@ -646,7 +689,7 @@ impl Ui {
 
     /// Échap ferme le panneau ouvert, puis efface le calcul.
     pub fn escape(&mut self) -> Effect {
-        self.act(if self.panel_open { Act::Return } else { Act::Clear })
+        self.act(if self.notes_open() { Act::Understood } else if self.panel_open { Act::Return } else { Act::Clear })
     }
 
     fn open(&mut self, kind: Panel) {
@@ -662,6 +705,7 @@ impl Ui {
             self.scroll = 0.0;
             self.scroll_to = 0.0;
             self.settings = (kind == Panel::Settings).then(|| Box::new(Settings::new(&self.prefs)));
+            self.sheet = (kind == Panel::Notes).then(|| Box::new(Sheet::new(&notes::read(notes::SOURCE), W - 2.0 * PAD - 16.0, true)));
         }
         self.set_hover(None);
         self.mark_all();
@@ -673,6 +717,20 @@ impl Ui {
     }
 
     pub fn act(&mut self, a: Act) -> Effect {
+        if self.notes_open() {
+            match a {
+                // Entrée ferme aussi la fenêtre.
+                Act::Understood | Act::Dismiss | Act::Equals => {
+                    if let Some(m) = &mut self.modal {
+                        m.open = false;
+                    }
+                    self.set_hover(None);
+                    return Effect::None;
+                }
+                Act::Minimize | Act::Close => {}
+                _ => return Effect::None,
+            }
+        }
         if let Some(k) = self.keys.iter_mut().find(|k| k.act == a) {
             k.press = 1.0;
             k.ripple = 0.0;
@@ -706,8 +764,10 @@ impl Ui {
                     self.close();
                 }
             }
-            Act::History | Act::Themes | Act::Settings => {
+            Act::Understood | Act::Dismiss => return Effect::None,
+            Act::History | Act::Themes | Act::Settings | Act::Notes => {
                 let kind = match a {
+                    Act::Notes => Panel::Notes,
                     Act::Themes => Panel::Themes,
                     Act::Settings => Panel::Settings,
                     _ => Panel::History,
@@ -721,7 +781,7 @@ impl Ui {
                 return Effect::None;
             }
             Act::Return => {
-                if self.kind == Panel::Themes && self.from_settings {
+                if self.kind == Panel::Notes || self.kind == Panel::Themes && self.from_settings {
                     self.open(Panel::Settings);
                 } else {
                     self.close();
@@ -794,6 +854,10 @@ impl Ui {
             Act::Minimize => return Effect::Minimize,
             Act::Close => return Effect::Close,
             Act::Copy => {
+                if let Err(e) = self.clipboard_text() {
+                    self.fail(e);
+                    return Effect::None;
+                }
                 self.copied = 1.4;
                 self.mark(DISPLAY);
                 return Effect::Copy;
@@ -804,6 +868,9 @@ impl Ui {
     }
 
     pub fn paste(&mut self, t: &str) {
+        if self.notes_open() {
+            return;
+        }
         self.copied = 0.0;
         self.ed.paste(t);
         self.refresh();
@@ -828,12 +895,7 @@ impl Ui {
                 self.history.truncate(HISTORY_MAX);
             }
             Ok(None) => {}
-            Err(e) => {
-                self.note = e.message().into();
-                self.error = true;
-                self.shake = 0.0;
-                self.note_t = 0.0;
-            }
+            Err(e) => self.fail(e),
         }
     }
 
@@ -856,12 +918,19 @@ impl Ui {
         self.note = note;
     }
 
-    /// Texte à copier : le résultat affiché ou l'aperçu.
-    pub fn clipboard_text(&self) -> String {
-        match engine::eval(&self.ed.expr, self.ed.ans) {
-            Ok(v) => engine::plain(v),
-            Err(_) => "0".into(),
+    /// Texte à copier : le résultat affiché ou l'aperçu. Un calcul impossible n'a rien à copier.
+    pub fn clipboard_text(&self) -> Result<String, engine::Error> {
+        if self.ed.expr.is_empty() {
+            return Ok("0".into());
         }
+        engine::eval(&self.ed.expr, self.ed.ans).map(engine::plain)
+    }
+    fn fail(&mut self, e: engine::Error) {
+        self.note = e.message().into();
+        self.error = true;
+        self.shake = 0.0;
+        self.note_t = 0.0;
+        self.mark(DISPLAY);
     }
     pub fn copy(&mut self) -> Effect {
         self.act(Act::Copy)
@@ -914,6 +983,7 @@ impl Ui {
         // Panneau fermé : sa mémoire est rendue.
         if !self.panel_open && self.panel == 0.0 {
             self.settings = None;
+            self.sheet = None;
         }
 
         let mut display = run(&mut self.settle, 1.0, dt / 0.3);
@@ -954,7 +1024,14 @@ impl Ui {
         if palette {
             self.mark_all();
         }
-        busy | pill | panel | display | wave | keyboard | palette
+        let mut modal = false;
+        if let Some(mut m) = self.modal.take() {
+            let mut zones = Vec::new();
+            modal = m.tick(self.hover, dt, &mut zones);
+            zones.into_iter().for_each(|z| self.mark(z));
+            self.modal = Some(m).filter(|m| !m.gone());
+        }
+        busy | pill | panel | display | wave | keyboard | palette | modal
     }
 
     /// Termine toutes les animations d'un coup, pour une fenêtre réduite ou cachée.
@@ -990,7 +1067,7 @@ impl Ui {
     pub fn draw(&self, c: &mut Canvas) {
         let p = &self.palette();
         c.backdrop(p.bg_top, p.bg_bottom);
-        let covered = self.panel >= 1.0 && self.kind == Panel::Settings;
+        let covered = self.panel >= 1.0 && self.top() == SETTINGS_Y;
         if c.touches(DISPLAY) && !covered {
             self.draw_display(c, p);
         }
@@ -1019,6 +1096,9 @@ impl Ui {
                 }
             }
             self.draw_pill(c, p);
+        }
+        if let Some(m) = &self.modal {
+            m.draw(c, p);
         }
         c.finish(RADIUS, p.border, 0.55);
     }
@@ -1095,7 +1175,7 @@ impl Ui {
             Act::Pin => self.pinned,
             Act::History => self.panel_open && self.kind == Panel::History,
             Act::Themes => self.panel_open && self.kind == Panel::Themes,
-            Act::Settings => self.panel_open && self.kind == Panel::Settings,
+            Act::Settings => self.panel_open && matches!(self.kind, Panel::Settings | Panel::Notes),
             _ => false,
         };
         let close = k.act == Act::Close;
@@ -1183,6 +1263,7 @@ impl Ui {
             Panel::History => "Historique",
             Panel::Themes => "Thèmes",
             Panel::Settings => "Paramètres",
+            Panel::Notes => "Historique des mises à jour",
         };
         let mut x = PAD + 8.0;
         if let Some([rx, ry, rw, rh]) = self.return_rect() {
@@ -1208,6 +1289,13 @@ impl Ui {
             Panel::History => self.draw_history(c, p, dy),
             Panel::Themes => self.draw_themes(c, p, dy),
             Panel::Settings => self.draw_settings(c, p, dy),
+            Panel::Notes => {
+                if let Some(s) = &self.sheet {
+                    let (a, d) = self.arrive(0);
+                    c.opacity = a;
+                    s.draw(c, p, PAD + 8.0, self.list_y() + dy + d - self.scroll, W - 2.0 * PAD - 16.0);
+                }
+            }
         }
         c.opacity = 1.0;
         c.unclip();

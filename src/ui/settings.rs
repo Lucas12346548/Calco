@@ -15,12 +15,14 @@ const UPD_Y: f32 = LOOK_Y + 3.0 * ROW + 40.0;
 const INFO_Y: f32 = UPD_Y + ROW + 6.0;
 const CHECK_Y: f32 = INFO_Y + 3.0 * 27.0 + 6.0;
 const CHECK_H: f32 = 38.0;
-const NEWS_Y: f32 = CHECK_Y + CHECK_H + 34.0;
+const NEWS_Y: f32 = CHECK_Y + CHECK_H + 30.0;
+/// Espace avant la ligne « Historique des mises à jour ».
+const GAP: f32 = 8.0;
 
-type Rows = [Option<(Act, [f32; 4])>; 6];
+type Rows = [Option<(Act, [f32; 4])>; 7];
 
 pub(super) struct Settings {
-    hover: [f32; 6],
+    hover: [f32; 7],
     /// Position des trois interrupteurs.
     on: [f32; 3],
 }
@@ -33,13 +35,14 @@ fn slot(a: Option<Act>) -> Option<usize> {
         Act::Auto => 3,
         Act::Check => 4,
         Act::Update => 5,
+        Act::Notes => 6,
         _ => return None,
     })
 }
 
 impl Settings {
     pub fn new(p: &Prefs) -> Self {
-        Self { hover: [0.0; 6], on: Self::switches(p) }
+        Self { hover: [0.0; 7], on: Self::switches(p) }
     }
     fn switches(p: &Prefs) -> [f32; 3] {
         [p.follow, p.animations, p.auto].map(|b| b as u8 as f32)
@@ -58,19 +61,24 @@ impl Settings {
 }
 
 impl Ui {
-    /// Zones cliquables dans la liste, et hauteur totale.
-    pub(super) fn settings_rows(&self) -> (Rows, f32) {
+    /// Zones cliquables dans la liste, bas du bloc des mises à jour et hauteur totale.
+    pub(super) fn settings_rows(&self) -> (Rows, f32, f32) {
+        let (mut rows, end) = self.update_rows();
+        rows[6] = Some((Act::Notes, [CARD_X, end + GAP, CARD_W, ROW]));
+        (rows, end, end + GAP + ROW + 4.0)
+    }
+    fn update_rows(&self) -> (Rows, f32) {
         let row = |a, y| Some((a, [CARD_X, y, CARD_W, ROW]));
-        let mut rows = [row(Act::Themes, LOOK_Y), row(Act::Follow, LOOK_Y + ROW), row(Act::Animations, LOOK_Y + 2.0 * ROW), None, None, None];
+        let mut rows = [row(Act::Themes, LOOK_Y), row(Act::Follow, LOOK_Y + ROW), row(Act::Animations, LOOK_Y + 2.0 * ROW), None, None, None, None];
         if !self.can_update {
-            return (rows, UPD_Y + 106.0);
+            return (rows, UPD_Y + 90.0);
         }
         rows[3] = row(Act::Auto, UPD_Y);
         rows[4] = Some((Act::Check, [CARD_X + IN, CHECK_Y, CARD_W - 2.0 * IN, CHECK_H]));
-        let Some(n) = &self.news else { return (rows, NEWS_Y + 4.0) };
+        let Some(n) = &self.news else { return (rows, NEWS_Y) };
         let y = NEWS_Y + 30.0 + n.lines.len() as f32 * LINE;
         rows[5] = Some((Act::Update, [CARD_X + IN, y, CARD_W - 2.0 * IN, 40.0]));
-        (rows, y + 40.0 + 2.0 * IN)
+        (rows, y + 60.0)
     }
 
     /// Une phrase courte sur l'état de la recherche.
@@ -89,7 +97,7 @@ impl Ui {
 
     pub(super) fn draw_settings(&self, c: &mut Canvas, p: &Palette, dy: f32) {
         let Some(s) = &self.settings else { return };
-        let (rows, total) = self.settings_rows();
+        let (rows, end, _) = self.settings_rows();
         let y0 = self.list_y() + dy - self.scroll;
         let (x, right) = (CARD_X + IN, CARD_X + CARD_W - IN);
         let card = mix(p.panel, p.key, 0.75);
@@ -109,7 +117,7 @@ impl Ui {
         let base = |i: usize| y + LOOK_Y + i as f32 * ROW;
         c.text("Thème", x, base(0) + 29.0, 14.5, Regular, p.text, 1.0);
         let cy = base(0) + ROW / 2.0;
-        c.polyline(&[(right - 5.0, cy - 4.5), (right - 0.5, cy), (right - 5.0, cy + 4.5)], 1.7, p.dim, 1.0);
+        Self::chevron(c, p, right, cy);
         c.text_right(NAMES[self.to], right - 14.0, base(0) + 29.0, 14.0, Regular, p.dim, 1.0);
         let light = if self.prefs.follow { "Clair le jour, sombre la nuit" } else { "Passe du clair au sombre avec lui" };
         Self::two_lines(c, p, x, base(1), "Suivre Windows", light);
@@ -123,7 +131,12 @@ impl Ui {
         c.opacity = a;
         let y = y0 + d;
         c.text("Mises à jour", CARD_X + 8.0, y + UPD_Y - 10.0, 12.5, Medium, p.dim, 1.0);
-        c.rrect(CARD_X, y + UPD_Y, CARD_W, total - UPD_Y - 4.0, 14.0, card, 1.0);
+        c.rrect(CARD_X, y + UPD_Y, CARD_W, end - UPD_Y, 14.0, card, 1.0);
+        let hy = y + end + GAP;
+        c.rrect(CARD_X, hy, CARD_W, ROW, 14.0, card, 1.0);
+        self.row_glow(c, p, hy, s.hover[6]);
+        c.text("Historique des mises à jour", x, hy + 29.0, 14.5, Regular, p.text, 1.0);
+        Self::chevron(c, p, right, hy + ROW / 2.0);
         if !self.can_update {
             c.text("Version installée", x, y + UPD_Y + 28.0, 13.5, Regular, p.dim, 1.0);
             c.text_right(version::CURRENT, right, y + UPD_Y + 28.0, 13.5, Medium, p.text, 1.0);
@@ -185,6 +198,10 @@ impl Ui {
                 c.text_center(t, bx + bw / 2.0, by + 25.0, 14.5, Medium, p.accent_ink, 1.0);
             }
         }
+    }
+
+    fn chevron(c: &mut Canvas, p: &Palette, right: f32, cy: f32) {
+        c.polyline(&[(right - 5.0, cy - 4.5), (right - 0.5, cy), (right - 5.0, cy + 4.5)], 1.7, p.dim, 1.0);
     }
 
     fn row_glow(&self, c: &mut Canvas, p: &Palette, y: f32, t: f32) {

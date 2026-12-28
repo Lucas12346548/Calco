@@ -50,6 +50,20 @@ fn main() {
     ui.wheel(-9.0);
     while ui.tick(0.016) {}
     shot("mise-a-jour", 2.0, &ui);
+    // Fenêtre des nouveautés et historique des versions.
+    let all = calco_core::notes::read(calco_core::notes::SOURCE);
+    for (name, theme, n) in [("nouveautes", 0, 1), ("nouveautes-clair", 6, 2)] {
+        let mut ui = Ui::new();
+        ui.set_prefs(Prefs { theme, ..Prefs::default() }, false);
+        ui.show_notes(&all[..n]);
+        while ui.tick(0.016) {}
+        shot(name, 2.0, &ui);
+    }
+    let mut ui = Ui::new();
+    ui.act(Act::Settings);
+    ui.act(Act::Notes);
+    while ui.tick(0.016) {}
+    shot("versions", 2.0, &ui);
     // Un Calco par thème.
     for i in 0..calco_core::theme::COUNT {
         let mut ui = Ui::new();

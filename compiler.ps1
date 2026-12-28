@@ -21,7 +21,8 @@ $fiche = "version=$version`nsize=$($f.Length)`nsha256=$sha`n"
 $dedans = $false
 foreach ($ligne in Get-Content CHANGEMENTS.md -Encoding utf8) {
     if ($ligne -match '^## ') { $dedans = $ligne.Trim() -eq "## Version $version" }
-    elseif ($dedans -and $ligne.Trim()) { $fiche += "note=$($ligne.Trim())`n" }
+    # « - **Titre** : explication. » devient « Titre : explication. » : Calco 1.3.0 ne lit pas le gras.
+    elseif ($dedans -and $ligne -match '^- \*\*(.+?)\*\* : (.+)$') { $fiche += "note=$($Matches[1]) : $($Matches[2].Trim())`n" }
 }
 # Calco 1.2.0 refuse une fiche de plus de 4096 octets.
 if ([Text.Encoding]::UTF8.GetByteCount($fiche) -gt 4000) { throw 'Les nouveautés sont trop longues pour la fiche.' }

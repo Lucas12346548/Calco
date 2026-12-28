@@ -57,6 +57,33 @@ Write-Host "Fiche Windows : $($f.DisplayName) $($f.DisplayVersion), $($f.Estimat
 Attendre 'bouton Lancer Calco' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
 if (-not $p.WaitForExit(5000) -or $p.ExitCode -ne 0) { throw 'mauvais code de sortie' }
 
+# Bouton Parcourir : la fenêtre de Windows s'ouvre, s'annule, puis choisit un dossier.
+Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
+Vider
+$choisi = 'C:\Dossier choisi à la main'; New-Item -ItemType Directory -Force $choisi | Out-Null
+$titre = "Dossier d$([char]0x2019)installation de Calco"
+$null = Ouvrir @('/D', "`"$choisi`""); Start-Sleep -Milliseconds 500
+[Mes]::Click($h, 53, 469); Start-Sleep -Milliseconds 500
+foreach ($bouton in 2, 1) {
+    [Mes]::Click($h, 678, 195)
+    Attendre 'fenêtre Parcourir' 15 { [Mes]::FindWindow('#32770', $titre) -ne [IntPtr]::Zero }
+    Start-Sleep 2
+    [void][Mes]::PostMessage([Mes]::FindWindow('#32770', $titre), 0x111, [IntPtr]$bouton, [IntPtr]::Zero)
+    Attendre 'fermeture de Parcourir' 10 { [Mes]::FindWindow('#32770', $titre) -eq [IntPtr]::Zero }
+    Start-Sleep -Milliseconds 500
+}
+Photo $h "$Captures/parcourir.png"
+# Retour, puis tout au clavier : Tab va sur la case du bureau, Espace la décoche, Entrée installe.
+[Mes]::Key($h, 27); Start-Sleep -Milliseconds 300
+[Mes]::Key($h, 9); [Mes]::Key($h, 32); Start-Sleep -Milliseconds 300; [Mes]::Key($h, 13)
+Attendre 'installation dans le dossier choisi' 20 { [Mes]::Title($h) -eq 'Calco est installé' }
+[Mes]::Key($h, 27); [void]$p.WaitForExit(5000)
+if (-not (Test-Path "$choisi\Calco\Calco.exe") -or (Test-Path $bureau) -or -not (Test-Path $menu)) { throw 'dossier choisi ou case du bureau' }
+Start-Process "$choisi\Calco\Desinstaller.exe" '/S' -Wait
+Attendre 'désinstallation du dossier choisi' 20 { -not (Test-Path "$choisi\Calco") }
+Write-Host 'Parcourir, Tab, Espace et Entrée : bons.'
+Start-Process $setup '/S' -Wait
+
 # Dix installations silencieuses, chronométrées du lancement à la fin.
 Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
 $tri = foreach ($i in 1..10) { (Measure-Command { $q = Start-Process $setup '/S' -PassThru -Wait }).TotalMilliseconds; if ($q.ExitCode) { throw 'code' } }

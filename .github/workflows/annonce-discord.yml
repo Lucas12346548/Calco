@@ -72,6 +72,9 @@ jobs:
                   break
               lignes.append(ligne)
           nouveautes = "\n".join(lignes).strip() or "Les détails sont sur GitHub."
+          # Les notes ont déjà leurs catégories depuis la 1.4.0.
+          if not nouveautes.startswith("### "):
+              nouveautes = f"### Nouveautés\n{nouveautes}"
 
           images = f"https://raw.githubusercontent.com/{depot}/main/images"
           titre = r["name"] or f"{nom} {r['tag_name']}"
@@ -92,7 +95,7 @@ jobs:
                   "author": {"name": nom, "icon_url": f"{images}/logo.png", "url": f"https://github.com/{depot}"},
                   "title": titre,
                   "url": r["html_url"],
-                  "description": f"### Nouveautés\n{nouveautes}",
+                  "description": nouveautes,
                   "color": int(env["COULEUR"], 16),
                   "fields": champs,
                   "image": {"url": f"{images}/banniere.png"},

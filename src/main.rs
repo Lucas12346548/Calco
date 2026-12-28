@@ -15,7 +15,8 @@ mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
     use calco_core::ui::{Act, Effect, H, Phase, Prefs, Ui, W};
-    use calco_core::version::{FAILED, OFFLINE, UP_TO_DATE, is_newer, label};
+    use calco_core::notes;
+    use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader};
     use std::os::windows::process::CommandExt;
@@ -258,6 +259,7 @@ mod win {
                 }
             }
             let auto = ui.prefs().auto;
+            ui.show_notes(&unread_notes());
             let mut app = App {
                 ui,
                 fonts,
@@ -278,6 +280,7 @@ mod win {
             SetWindowPos(hwnd, null_mut(), (r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             app.render(hwnd);
             APP.with(|a| *a.borrow_mut() = Some(app));
+            title(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             // Lance l'animation d'ouverture.
@@ -292,6 +295,27 @@ mod win {
                 DispatchMessageW(&m);
             }
         }
+    }
+
+    /// Notes des versions installées depuis la dernière lecture. Elles sont marquées comme lues tout de suite :
+    /// elles ne reviennent jamais, même si Calco est coupé brutalement.
+    fn unread_notes() -> Vec<notes::Release> {
+        let current = number(CURRENT).unwrap_or(0);
+        let seen = reg_get("NotesVues", 0);
+        if seen >= current {
+            return Vec::new();
+        }
+        // Ces valeurs existent dès que Calco a servi une fois avec Internet, ou qu'un réglage a changé.
+        let known = ["Verification", "Theme", "Disponible"].into_iter().any(|n| reg_get(n, u32::MAX) != u32::MAX);
+        reg_set("NotesVues", current);
+        notes::unread(notes::read(notes::SOURCE), seen, current, known)
+    }
+
+    /// Le titre suit la fenêtre des nouveautés, pour les lecteurs d'écran.
+    unsafe fn title(hwnd: HWND) {
+        let open = with(|a| a.ui.notes_open()).unwrap_or(false);
+        let t = if open { format!("Calco {CURRENT} : quoi de neuf") } else { "Calco".into() };
+        unsafe { SetWindowTextW(hwnd, wide(&t).as_ptr()) };
     }
 
     fn updater() -> Option<PathBuf> {
@@ -477,7 +501,7 @@ mod win {
             match e {
                 Effect::None => {}
                 Effect::Copy => {
-                    if let Some(t) = with(|a| a.ui.clipboard_text()) {
+                    if let Some(Ok(t)) = with(|a| a.ui.clipboard_text()) {
                         set_clipboard(hwnd, &t);
                     }
                 }
@@ -504,18 +528,33 @@ mod win {
 
     unsafe fn act(hwnd: HWND, f: impl FnOnce(&mut Ui) -> Effect) {
         unsafe {
-            let e = with(|a| {
+            let r = with(|a| {
+                let before = a.ui.notes_open();
                 let e = f(&mut a.ui);
                 a.wake(hwnd);
-                e
+                (e, before != a.ui.notes_open())
             });
-            apply(hwnd, e.unwrap_or(Effect::None));
+            let Some((e, closed)) = r else { return };
+            if closed {
+                title(hwnd);
+            }
+            apply(hwnd, e);
         }
+    }
+
+    /// Un autre programme peut tenir le presse papiers un court instant.
+    unsafe fn open_clipboard(hwnd: HWND) -> bool {
+        (0..10).any(|i| {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            unsafe { OpenClipboard(hwnd) != 0 }
+        })
     }
 
     unsafe fn set_clipboard(hwnd: HWND, t: &str) {
         unsafe {
-            if OpenClipboard(hwnd) == 0 {
+            if !open_clipboard(hwnd) {
                 return;
             }
             EmptyClipboard();
@@ -538,7 +577,7 @@ mod win {
     unsafe fn get_clipboard(hwnd: HWND) -> String {
         unsafe {
             let mut out = String::new();
-            if OpenClipboard(hwnd) == 0 {
+            if !open_clipboard(hwnd) {
                 return out;
             }
             let mem = GetClipboardData(CF_UNICODETEXT);
@@ -556,6 +595,15 @@ mod win {
             CloseClipboard();
             out
         }
+    }
+
+    /// Fait défiler ce qui est ouvert, en crans de molette.
+    unsafe fn scroll(hwnd: HWND, notches: f32) {
+        with(|a| {
+            if a.ui.wheel(notches) {
+                unsafe { a.wake(hwnd) };
+            }
+        });
     }
 
     fn point(lp: LPARAM) -> (f32, f32) {
@@ -632,12 +680,7 @@ mod win {
                     act(hwnd, |u| u.pointer_up(x, y));
                 }
                 WM_MOUSEWHEEL => {
-                    let n = ((wp >> 16) as i16) as f32 / 120.0;
-                    with(|a| {
-                        if a.ui.wheel(n) {
-                            a.wake(hwnd);
-                        }
-                    });
+                    scroll(hwnd, ((wp >> 16) as i16) as f32 / 120.0);
                 }
                 WM_CHAR => {
                     let c = char::from_u32(wp as u32).unwrap_or('\0');
@@ -666,6 +709,12 @@ mod win {
                 WM_KEYDOWN => match wp as u16 {
                     VK_DELETE => act(hwnd, |u| u.act(Act::Clear)),
                     VK_F9 => act(hwnd, |u| u.act(Act::Sign)),
+                    VK_UP => scroll(hwnd, 1.0),
+                    VK_DOWN => scroll(hwnd, -1.0),
+                    VK_PRIOR => scroll(hwnd, 5.0),
+                    VK_NEXT => scroll(hwnd, -5.0),
+                    VK_HOME => scroll(hwnd, 9999.0),
+                    VK_END => scroll(hwnd, -9999.0),
                     _ => {}
                 },
                 WM_SIZE => {

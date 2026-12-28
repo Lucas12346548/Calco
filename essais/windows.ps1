@@ -33,6 +33,7 @@ foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/V
     if ($p.ExitCode -ne 0 -or (Get-Item $exe).VersionInfo.ProductVersion -ne $version) { throw "mise à jour depuis la $($v[0]) : code $($p.ExitCode)" }
     if (-not $vieux.HasExited) { throw 'l ancien Calco est resté ouvert' }
     Attendre 'réouverture' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
+    Attendre 'notes de version après la mise à jour' 5 { [Mes]::Title((Fenetre 'CalcoWindow')) -eq "Calco $version : quoi de neuf" }
     Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
     if ((Get-ItemProperty 'HKCU:\Software\Calco').Theme -ne 5) { throw 'le thème est perdu' }
     $f = Get-ItemProperty "$cles\Calco"

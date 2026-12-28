@@ -39,6 +39,10 @@ fn zones_et_robustesse() {
                 9..=11 => {
                     ui.act(Act::Ch(['1', '7', '+', '×', '÷', '0'][(seed % 6) as usize]));
                 }
+                13 if seed & 7 == 0 => ui.show_notes(&notes::read(notes::SOURCE)[..1 + (seed >> 8 & 1) as usize]),
+                14 if seed & 1 == 0 => {
+                    ui.act(if seed & 2 == 0 { Act::Notes } else { Act::Understood });
+                }
                 12 => {
                     ui.pointer_leave();
                 }
@@ -189,4 +193,88 @@ fn fin_immediate() {
     ui.act(Act::Copy);
     ui.finish();
     assert!(!ui.tick(0.016));
+}
+
+/// La fenêtre des nouveautés : elle bloque ce qui est derrière, défile, se ferme et rend sa mémoire.
+#[test]
+fn fenetre_des_nouveautes() {
+    let all = notes::read(notes::SOURCE);
+    let mut ui = Ui::new();
+    ui.show_notes(&[]);
+    assert!(ui.modal.is_none(), "sans note, rien ne s'ouvre");
+    for (how, news) in [("bouton", &all[..1]), ("croix", &all[..2]), ("Échap", &all[..1]), ("Entrée", &all[..])] {
+        ui.show_notes(news);
+        settle(&mut ui);
+        assert!(ui.notes_open());
+        // Rien ne passe derrière : ni souris, ni clavier, ni collage.
+        ui.act(Act::Ch('7'));
+        ui.act(Act::Settings);
+        ui.paste("12+3");
+        click(&mut ui, 50.0, 540.0);
+        assert!(ui.ed.expr.is_empty() && !ui.panel_open && ui.notes_open(), "{how}");
+        assert_eq!(click(&mut ui, W - 60.0, 20.0), Effect::Minimize);
+        if news.len() > 1 {
+            assert!(ui.wheel(-2.0) && ui.wheel(-9999.0) && !ui.wheel(-1.0) && ui.wheel(9999.0), "{how}");
+        }
+        settle(&mut ui);
+        let find = |ui: &Ui, a: Act| {
+            (0..580).flat_map(|y| (0..34).map(move |x| (x as f32 * 10.0, y as f32))).find(|&(x, y)| ui.hit(x, y) == Some(a)).unwrap()
+        };
+        match how {
+            "bouton" | "croix" => {
+                let (x, y) = find(&ui, if how == "croix" { Act::Dismiss } else { Act::Understood });
+                click(&mut ui, x + 1.0, y + 1.0);
+            }
+            "Échap" => {
+                ui.escape();
+            }
+            _ => {
+                ui.act(Act::Equals);
+            }
+        }
+        assert!(!ui.notes_open(), "{how}");
+        settle(&mut ui);
+        assert!(ui.modal.is_none(), "la mémoire est rendue : {how}");
+    }
+    // Calco marche tout de suite après.
+    ui.act(Act::Ch('7'));
+    assert_eq!(ui.ed.expr, ['7']);
+}
+
+/// L'historique des versions s'ouvre depuis les paramètres, avec ou sans installateur, et y revient.
+#[test]
+fn historique_des_versions() {
+    for can in [true, false] {
+        let mut ui = Ui::new();
+        ui.set_can_update(can);
+        ui.act(Act::Settings);
+        settle(&mut ui);
+        ui.wheel(-99.0);
+        settle(&mut ui);
+        let [x, y, w, h] = ui.placed(ui.settings_rows().0[6].unwrap().1);
+        click(&mut ui, x + w / 2.0, y + h / 2.0);
+        settle(&mut ui);
+        assert!(ui.kind == Panel::Notes && ui.sheet.is_some() && ui.settings.is_none());
+        assert!(ui.max_scroll() > 100.0 && ui.wheel(-3.0));
+        ui.escape();
+        settle(&mut ui);
+        assert!(ui.kind == Panel::Settings && ui.sheet.is_none());
+        ui.escape();
+        settle(&mut ui);
+        assert!(!ui.panel_open);
+    }
+}
+
+/// Copier un calcul impossible montre l'erreur et ne remplace pas le presse papiers.
+#[test]
+fn copie_impossible() {
+    let mut ui = Ui::new();
+    assert_eq!((ui.copy(), ui.clipboard_text()), (Effect::Copy, Ok("0".into())));
+    ui.paste("5/0");
+    assert_eq!(ui.copy(), Effect::None);
+    assert!(ui.error && ui.copied == 0.0);
+    settle(&mut ui);
+    ui.act(Act::Clear);
+    ui.paste("5+");
+    assert_eq!((ui.copy(), ui.clipboard_text()), (Effect::Copy, Ok("5".into())));
 }

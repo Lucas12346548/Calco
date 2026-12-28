@@ -172,15 +172,23 @@ fn pow(a: Val, b: Val) -> Res {
             return sqrt(a);
         }
         if e.fract().is_zero() && e.abs() <= Decimal::from(1000) {
+            // Un exposant négatif sur un nombre géant donne un résultat trop petit, donc zéro.
+            let tiny = e.is_sign_negative();
+            let huge = |r: Res| match r {
+                Err(Error::TooBig) if tiny => Ok(None),
+                r => r.map(Some),
+            };
             let mut n = e.abs().to_u32().unwrap_or(0);
             let (mut base, mut acc) = (a, Val::D(Decimal::ONE));
             while n > 0 {
                 if n & 1 == 1 {
-                    acc = mul(acc, base)?;
+                    let Some(v) = huge(mul(acc, base))? else { return Ok(Val::D(Decimal::ZERO)) };
+                    acc = v;
                 }
                 n >>= 1;
                 if n > 0 {
-                    base = mul(base, base)?;
+                    let Some(v) = huge(mul(base, base))? else { return Ok(Val::D(Decimal::ZERO)) };
+                    base = v;
                 }
             }
             return if e.is_sign_negative() { div(Val::D(Decimal::ONE), acc) } else { Ok(acc) };
@@ -625,20 +633,72 @@ impl Editor {
         self.expr.push(ANS);
     }
 
+    /// Colle un calcul ou un nombre écrit ailleurs. Le texte autour est ignoré.
     pub fn paste(&mut self, text: &str) {
-        let decimal = text.rfind([',', '.']).map(|i| text.as_bytes()[i] as char);
-        let both = text.contains(',') && text.contains('.');
-        for c in text.chars().take(MAX_LEN * 2) {
-            match c {
-                ',' | '.' if both && Some(c) != decimal => {}
-                _ => {
-                    if let Some(k) = map_char(c) {
-                        self.push(k);
-                    }
+        let t: Vec<char> = text.chars().take(MAX_LEN * 2).collect();
+        let digit = |i: usize| t.get(i).is_some_and(char::is_ascii_digit);
+        let letter = |i: usize| t.get(i).is_some_and(char::is_ascii_alphabetic);
+        let minus = |c: Option<&char>| matches!(c, Some('-' | '−' | '–'));
+        // Après un résultat, « −5 » est un nouveau nombre, pas une soustraction.
+        let first = t.iter().position(|c| !c.is_whitespace()).unwrap_or(0);
+        if self.done && minus(t.get(first)) && digit(first + 1) {
+            self.clear();
+        }
+        let mut i = 0;
+        while i < t.len() {
+            let c = t[i];
+            if c.is_ascii_digit() || matches!(c, ',' | '.') {
+                let start = i;
+                while digit(i) || matches!(t.get(i), Some(',' | '.')) {
+                    i += 1;
                 }
+                let n = plain_number(&t[start..i]);
+                if n.is_empty() {
+                    continue;
+                }
+                // 1,5E21 devient (1,5×10^21).
+                let sign = matches!(t.get(i + 1), Some('+')) || minus(t.get(i + 1));
+                let from = i + 1 + sign as usize;
+                let end = (from..t.len()).take_while(|&k| digit(k)).last().map_or(from, |k| k + 1);
+                if matches!(t.get(i), Some('e' | 'E')) && end > from && !letter(end) {
+                    self.push('(');
+                    n.iter().for_each(|&c| _ = self.push(c));
+                    "×10^".chars().for_each(|c| _ = self.push(c));
+                    if minus(t.get(i + 1)) {
+                        self.push('−');
+                    }
+                    t[from..end].iter().for_each(|&c| _ = self.push(c));
+                    self.push(')');
+                    i = end;
+                } else {
+                    n.iter().for_each(|&c| _ = self.push(c));
+                }
+                continue;
             }
+            // Dans du texte, une lettre n'est pas une touche. Seul un x isolé multiplie.
+            let key = match c {
+                'x' | 'X' if (i == 0 || !letter(i - 1)) && !letter(i + 1) => Some('×'),
+                c if c.is_ascii_alphabetic() => None,
+                c => map_char(c),
+            };
+            if let Some(k) = key.filter(|k| !self.expr.is_empty() || !matches!(k, '+' | '×' | '÷' | '^')) {
+                self.push(k);
+            }
+            i += 1;
         }
     }
+}
+
+/// Retire les séparateurs de milliers d'un nombre écrit à la française ou à l'anglaise.
+fn plain_number(t: &[char]) -> Vec<char> {
+    if !t.iter().any(char::is_ascii_digit) {
+        return Vec::new();
+    }
+    let seps: Vec<usize> = (0..t.len()).filter(|&i| !t[i].is_ascii_digit()).collect();
+    let both = seps.iter().any(|&i| t[i] == ',') && seps.iter().any(|&i| t[i] == '.');
+    // Un seul séparateur, ou deux sortes : le dernier marque les décimales. Sinon, ce sont des milliers.
+    let decimal = seps.last().copied().filter(|_| both || seps.len() == 1);
+    (0..t.len()).filter(|&i| t[i].is_ascii_digit() || Some(i) == decimal).map(|i| if t[i].is_ascii_digit() { t[i] } else { ',' }).collect()
 }
 
 pub fn map_char(c: char) -> Option<char> {
@@ -700,7 +760,7 @@ mod tests {
             ("99999999999*99999999999", "9,9999999998E21"), ("10^400", "TooBig"), ("10^30/10^28", "100"),
             ("0.00000001*0.00000001", "1E−16"), ("2^0.5", "1,414213562373095"), ("8^(1/3)", "2"),
             ("1e", "?"), ("0/5", "0"), ("19.99*3", "59,97"), ("1000000/7", "142857,1428571429"),
-            ("()", "Syntax"), ("(-8)^(1/3)", "Domain"), ("1-0.9", "0,1"), ("4.35*100", "435"),
+            ("10^-400", "0"), ("0.1^400", "0"), ("2^-3", "0,125"), ("()", "Syntax"), ("(-8)^(1/3)", "Domain"), ("1-0.9", "0,1"), ("4.35*100", "435"),
         ] {
             if r != "?" {
                 assert_eq!(calc(e), r, "{e}");
@@ -730,6 +790,33 @@ mod tests {
         let mut ed = Editor::default();
         ed.paste("1.234,56 €");
         assert_eq!(ed.expr.iter().collect::<String>(), "1234,56");
+    }
+
+    /// Collage : écritures françaises et anglaises, monnaies, puissances de dix, texte autour.
+    #[test]
+    fn collage() {
+        for (start, text, r) in [
+            ("", "1.234,56 €", "1234,56"), ("", "1,234.56", "1234,56"), ("", "1 234,56", "1234,56"), ("", "1\u{202f}234", "1234"),
+            ("", "1,234,567", "1234567"), ("", "1.234.567,8", "1234567,8"), ("", "1.5+2,5", "1,5+2,5"), ("", "0.5", "0,5"),
+            ("", "100 EUR", "100"), ("", "prix : 12", "÷12"), ("", "3x4", "3×4"), ("", "3 x 4", "3×4"), ("", "2π", "2×π"),
+            ("", "9,9999999998E21", "(9,9999999998×10^21)"), ("", "1E−16", "(1×10^−16)"), ("", "2e+3", "(2×10^3)"), ("", "5 euros", "5"),
+            ("", "−5", "−5"), ("", "-5", "−5"), ("2+3=", "-5", "−5"), ("2+3=", "+5", "A+5"), ("2+3=", "7", "7"), ("4×", "-5", "4×−5"),
+            ("", "", ""), ("", "abc", ""), ("8", "abc", "8"), ("", ".5", "0,5"), ("", "12.", "12,"),
+        ] {
+            let mut ed = Editor::default();
+            keys(&mut ed, start);
+            ed.paste(text);
+            let got: String = ed.expr.iter().collect();
+            assert_eq!(got, if text == "prix : 12" { "12" } else { r }, "{start:?} puis {text:?}");
+        }
+        // Chaque résultat copié se recolle sans changer de valeur.
+        for e in ["99999999999*99999999999", "0.00000001*0.00000001", "1/3", "-7/2", "10^20", "2^0.5", "-(10^25)"] {
+            let c: Vec<char> = e.chars().map(|c| map_char(c).unwrap()).collect();
+            let v = eval(&c, Val::F(0.0)).unwrap();
+            let mut ed = Editor::default();
+            ed.paste(&plain(v).replace('−', "-"));
+            assert_eq!(plain(eval(&ed.expr, Val::F(0.0)).unwrap()), plain(v), "{e}");
+        }
     }
 
     /// Des frappes au hasard ne doivent jamais faire planter le programme.
