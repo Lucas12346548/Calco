@@ -13,7 +13,7 @@ permissions:
 jobs:
   compiler:
     runs-on: windows-latest
-    timeout-minutes: 35
+    timeout-minutes: 30
     env:
       # Version de Rust avec laquelle Calco est testé.
       RUST: 1.97.0
@@ -52,7 +52,7 @@ jobs:
   essai:
     needs: compiler
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
