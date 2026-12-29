@@ -1,4 +1,5 @@
-Add-Type -TypeDefinition @'
+Add-Type -AssemblyName System.Drawing
+Add-Type -ReferencedAssemblies System.Drawing -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
 public static class B {
   [StructLayout(LayoutKind.Sequential)] public struct P { public int x, y; } [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
@@ -13,11 +14,12 @@ public static class B {
   static IntPtr Mem(object o) { IntPtr p = Marshal.AllocHGlobal(Marshal.SizeOf(o)); Marshal.StructureToPtr(o, p, false); return p; }
   static IntPtr Bmp(int w, int h, int color) { BI b = new BI(); b.size = 40; b.w = w; b.h = -h; b.planes = 1; b.bits = 32; IntPtr bits; IntPtr bm = CreateDIBSection(IntPtr.Zero, ref b, 0, out bits, IntPtr.Zero, 0); int[] px = new int[w*h]; for (int i = 0; i < px.Length; i++) px[i] = color; Marshal.Copy(px, 0, bits, px.Length); IntPtr dc = CreateCompatibleDC(IntPtr.Zero); SelectObject(dc, bm); return dc; }
   static string Up(IntPtr h, IntPtr dc, int w, int t, int sx, int sy, R d) { P s; s.x = w; s.y = t; P o; o.x = sx; o.y = sy; int bl = 0x01FF0000; I i = new I(); i.cb = Marshal.SizeOf(typeof(I)); i.psize = Mem(s); i.src = dc; i.psrc = Mem(o); i.blend = Mem(bl); i.flags = 2; i.dirty = Mem(d); bool ok = UpdateLayeredWindowIndirect(h, ref i); return ok + " " + (ok ? 0 : Marshal.GetLastWin32Error()); }
-  static string Look(int x, int y) { Thread.Sleep(250); IntPtr d = GetDC(IntPtr.Zero); return GetPixel(d, x, y).ToString("x6"); }
+  static string Look(int x, int y) { Thread.Sleep(250); using (var b = new System.Drawing.Bitmap(1, 1)) using (var g = System.Drawing.Graphics.FromImage(b)) { g.CopyFromScreen(x, y, 0, 0, new System.Drawing.Size(1, 1), System.Drawing.CopyPixelOperation.SourceCopy | System.Drawing.CopyPixelOperation.CaptureBlt); return b.GetPixel(0, 0).ToString(); } }
   static R Rc(int l, int t, int r, int b) { R q; q.l = l; q.t = t; q.r = r; q.b = b; return q; }
   public static void Go() {
     int W = 340, H = 580;
     IntPtr h = CreateWindowExW(0x80008, "Static", "b", 0x80000000, 100, 50, W, H, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero); ShowWindow(h, 4);
+    IntPtr t = Bmp(W, H, unchecked((int)0xFF00FFFF)); Console.WriteLine("BANDE temoin entier : " + Up(h, t, W, H, 0, 0, Rc(0, 0, W, H)) + " " + Look(200, 60));
     for (int y = 0; y < H; y += 64) { int b = Math.Min(64, H - y); IntPtr dc = Bmp(W, 64, y % 128 == 0 ? unchecked((int)0xFFFF0000) : unchecked((int)0xFF00FF00)); string r = Up(h, dc, W, H, 0, -y, Rc(0, y, W, y + b)); Console.WriteLine("BANDE decalage negatif " + y + " : " + r + " pixel " + Look(200, 50 + y + 20)); }
     Console.WriteLine("BANDE pixels finaux : " + Look(200, 60) + " " + Look(200, 140) + " " + Look(200, 200) + " " + Look(200, 600));
     IntPtr c = Bmp(100, 40, unchecked((int)0xFF0000FF)); Console.WriteLine("BANDE petit rectangle : " + Up(h, c, W, H, -120, -300, Rc(120, 300, 220, 340)) + " dedans " + Look(100 + 150, 50 + 320) + " dehors " + Look(100 + 60, 50 + 320));
