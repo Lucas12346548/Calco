@@ -18,6 +18,8 @@ fn main() {
         ui.paste("1200+15%");
         f(&mut ui);
         ui.finish();
+        ui.draw(&mut Canvas::new(&mut vec![0; (w * h) as usize], w, h, s, &fonts));
+        ui.finish();
         let mut buf = vec![0; (w * h) as usize];
         ui.draw(&mut Canvas::new(&mut buf, w, h, s, &fonts));
         let file = std::fs::File::create(format!("{dir}/{name}.png")).unwrap();

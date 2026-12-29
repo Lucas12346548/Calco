@@ -13,7 +13,7 @@
 
 <p align="center"><a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-ff9150?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#convertir">Convertir</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
+<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#convertir">Convertir</a> · <a href="#fenêtre">Fenêtre</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
 
 <p align="center"><img src="images/demo.gif" width="340" alt="Calco calcule un prix, enlève 10 % et ouvre l'historique"></p>
 
@@ -41,7 +41,7 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier.
 7. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
 8. Historique des 50 derniers calculs, gardé après la fermeture.
 9. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
-10. Fenêtre de la taille que tu veux, qui se rouvre au même endroit et peut rester au dessus des autres.
+10. Fenêtre adaptable : n'importe quelle forme, plein écran ou moitié d'écran. Elle se rouvre au même endroit et peut rester au dessus des autres.
 11. Copier et coller un calcul entier.
 12. Une aide dans les paramètres, et le nom de chaque bouton sous la souris.
 13. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
@@ -82,8 +82,6 @@ La touche `( )` ouvre ou ferme la parenthèse selon le calcul. Une parenthèse o
 
 Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pour reprendre son résultat. L'historique garde les 50 derniers calculs, même après la fermeture. Le bouton Effacer les supprime tous. Pour qu'il s'efface à chaque fermeture, coupe "Garder l'historique" dans les paramètres.
 
-**Taille et place** : tire un bord ou un coin de la fenêtre, ou garde Ctrl et tourne la molette. De 70 à 300 %, sans dépasser l'écran. Tire le haut pour la déplacer. Calco se rouvre au même endroit, à la même taille.
-
 ## Convertir
 
 ![Le convertisseur, les fonctions scientifiques et l'aide](images/fonctions.png)
@@ -112,6 +110,22 @@ Les taux de change sont ceux de la [Banque centrale européenne](https://www.ecb
 | `0h45 + 0h30` | 1h15 |
 
 Un nombre seul compte en heures : pour 30 minutes, tape `0h30`. Appuie une deuxième fois sur `h` pour les secondes : `1h30m20`. L'unité du bas donne aussi le résultat en heures à virgule, en minutes ou en secondes.
+
+## Fenêtre
+
+![Calco en plein écran, en hauteur, à sa taille de base et en tout petit](images/fenetre.png)
+
+Tire un bord ou un coin, dans la forme que tu veux. Les touches, l'écran et les panneaux se replacent tout seuls, sur n'importe quel écran.
+
+| Tu veux | Fais |
+| --- | --- |
+| le plein écran | clique sur le carré en haut à droite, fais un double clic sur le haut, ou F11 |
+| la moitié de l'écran | tire le haut de la fenêtre contre un bord, ou Windows + flèche |
+| grossir ou rapetisser | Ctrl + molette |
+| la taille de base | Ctrl + 0 |
+| déplacer | tire le haut de la fenêtre |
+
+Dans une fenêtre large, l'historique reste ouvert à droite. Les paramètres et les thèmes s'ouvrent au même endroit, et le clavier marche toujours. Calco se rouvre à la même place, avec la même forme.
 
 ## Paramètres
 
@@ -157,6 +171,7 @@ Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix. Av
 | F1 | aide |
 | Ctrl + molette, Ctrl + `+`, Ctrl + `-` | changer la taille |
 | Ctrl + 0 | taille de base |
+| F11 | plein écran, puis retour |
 | Ctrl + C | copier le résultat |
 | Ctrl + V | coller un calcul |
 
@@ -180,16 +195,17 @@ Après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'aff
 
 ## Mémoire
 
-Calco 1.5.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
+Calco 1.6.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
 
 | | RAM |
 | --- | --- |
-| Au repos, après 40 calculs | 1,4 Mo |
-| Convertisseur ou fonctions scientifiques ouverts | 1,4 Mo |
+| Au repos, après 40 calculs | 1,3 Mo |
+| Convertisseur ou fonctions scientifiques ouverts | 1,3 Mo |
+| Plein écran, au repos | 1,4 Mo |
 | Aide ouverte | 1,4 Mo |
 | Pendant l'ouverture d'un panneau, un instant | 2 Mo |
 
-Une fenêtre agrandie, ou un écran réglé sur 150 ou 200 %, demande une image plus grande pendant les animations.
+En plein écran, Calco se dessine par bandes de 64 lignes. Il n'a jamais besoin de toute l'image en mémoire. Une grande fenêtre qui n'est pas en plein écran demande une image plus grande pendant les animations, puis la rend.
 
 Mesures de la version 1.3.0 sur le Windows Server 2025 de GitHub, écran à 100 %, quatre coeurs, animations actives.
 
@@ -209,7 +225,7 @@ Calco dort tant que tu ne touches à rien : aucun minuteur ne tourne. Quand une 
 
 La recherche de mise à jour tourne dans un petit programme à part, qui se ferme tout de suite.
 
-Avant chaque publication, GitHub installe Calco sur un vrai Windows, lance 40 calculs et mesure la RAM avec le même chiffre que le Gestionnaire des tâches. Il ouvre aussi chaque écran, convertisseur et aide compris. Si Calco dépasse 2 Mo, la version n'est pas publiée. Les mesures sont dans l'[onglet Actions](https://github.com/Lucas12346548/Calco/actions/workflows/publier.yml).
+Avant chaque publication, GitHub installe Calco sur un vrai Windows, lance 40 calculs et mesure la RAM avec le même chiffre que le Gestionnaire des tâches. Il ouvre aussi chaque écran, convertisseur et aide compris, et essaie douze formes de fenêtre, le plein écran et plusieurs définitions d'écran. Si Calco dépasse 2 Mo, la version n'est pas publiée. Les mesures sont dans l'[onglet Actions](https://github.com/Lucas12346548/Calco/actions/workflows/publier.yml).
 
 ## Antivirus
 
