@@ -28,9 +28,9 @@ pub(super) struct Sheet {
 }
 
 /// Mode d'emploi, dans les paramètres. Un bouton, un titre, une explication. Sans explication, c'est un titre de partie.
-const HELP: [(Option<Act>, &str, &str); 26] = [
+const HELP: [(Option<Act>, &str, &str); 36] = [
     (None, "Les boutons du haut", ""),
-    (Some(Act::History), "Historique", "Tes derniers calculs. Clique sur une ligne pour reprendre son résultat."),
+    (Some(Act::History), "Historique", "Tes 50 derniers calculs, même après une fermeture. Clique sur une ligne pour reprendre son résultat. Effacer les supprime tous."),
     (Some(Act::Themes), "Thèmes", "Change les couleurs."),
     (Some(Act::Pin), "Épingle", "Garde Calco au dessus des autres fenêtres."),
     (Some(Act::Settings), "Paramètres", "Les réglages, les mises à jour et cette aide."),
@@ -45,12 +45,22 @@ const HELP: [(Option<Act>, &str, &str); 26] = [
     (None, "Trois étapes", "Choisis le type en haut à gauche, tape ton nombre, choisis les unités à gauche des nombres. Le résultat arrive tout seul."),
     (None, "Inverser", "Les deux flèches en haut à droite échangent les unités."),
     (None, "Argent", "Les taux viennent de la Banque centrale européenne. Ils changent une fois par jour ouvré. Sans Internet, Calco garde les derniers et montre leur date."),
+    (None, "Calculer des heures", ""),
+    (None, "Ouvrir", "Clique sur les deux flèches en haut, puis choisis Heures."),
+    (None, "Taper 2h45", "Tape 2, puis la touche h, puis 45. La touche h prend la place de la virgule. Au clavier, H marche aussi."),
+    (None, "Additionner", "2h45 + 1h30 donne 4h15. Pour 30 minutes, tape 0h30 : un nombre seul compte en heures."),
+    (None, "Durée de travail", "17h30 − 9h donne 8h30. 7h30 × 5 donne 37h30."),
+    (None, "Avec des secondes", "Appuie une deuxième fois sur h : 1h30m20."),
+    (None, "En heures à virgule", "Choisis une autre unité en bas : 4h15 devient 4,25 heures, ou 255 minutes."),
     (None, "Fonctions scientifiques", ""),
     (None, "La touche f(x)", "Ouvre et ferme les fonctions. Appuie sur sin, tape 30, puis égal : 0,5."),
     (None, "Deg et Rad", "Deg compte les angles en degrés, Rad en radians. Clique dessus pour changer."),
     (None, "sin⁻¹, cos⁻¹, tan⁻¹", "Retrouvent l'angle. sin⁻¹ de 0,5 donne 30."),
     (None, "ln, log et e", "Logarithme népérien, logarithme décimal, et le nombre e. log de 1 000 donne 3."),
     (None, "n! et 1/x", "Tape 5 puis n! : 120. Tape 4 puis 1/x : 0,25."),
+    (None, "La fenêtre", ""),
+    (None, "Changer la taille", "Tire un bord ou un coin. Ou garde Ctrl et tourne la molette. Ctrl + 0 revient à la taille de base."),
+    (None, "Déplacer", "Tire le haut de la fenêtre. Calco se rouvre au même endroit, à la même taille."),
     (None, "Au clavier", ""),
     (None, "Ouvrir", "C convertir, F fonctions, H historique, T thèmes, S paramètres, F1 aide."),
     (None, "Taper", "R racine, P pi, ^ puissance, ! factorielle, F9 change le signe."),

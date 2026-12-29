@@ -281,6 +281,22 @@ fn factorial(v: Val) -> Res {
     (1..=x as u32).try_fold(Val::D(Decimal::ONE), |p, n| mul(p, Val::D(n.into())))
 }
 
+/// « 2h45 », ou « 2h45h30 » avec des secondes, en heures.
+fn read_time(t: &[char]) -> Res {
+    let mut total = Decimal::ZERO;
+    let mut unit = Decimal::from(3600);
+    for part in t.split(|c| *c == 'h') {
+        let part: String = part.iter().collect();
+        if unit.is_zero() || part.contains(',') {
+            return Err(Error::Syntax);
+        }
+        let n = if part.is_empty() { Decimal::ZERO } else { Decimal::from_str(&part).map_err(|_| Error::TooBig)? };
+        total = n.checked_mul(unit).and_then(|n| total.checked_add(n)).ok_or(Error::TooBig)?;
+        unit = (unit / Decimal::from(60)).trunc();
+    }
+    div(Val::D(total), Val::D(Decimal::from(3600)))
+}
+
 struct Parser<'a> {
     s: &'a [char],
     i: usize,
@@ -400,10 +416,13 @@ impl Parser<'_> {
                 self.i += 1;
                 Ok(self.ans)
             }
-            Some(c) if c.is_ascii_digit() || c == ',' => {
+            Some(c) if in_number(c) => {
                 let start = self.i;
-                while self.peek().is_some_and(|c| c.is_ascii_digit() || c == ',') {
+                while self.peek().is_some_and(in_number) {
                     self.i += 1;
+                }
+                if self.s[start..self.i].contains(&'h') {
+                    return read_time(&self.s[start..self.i]);
                 }
                 let t: String = self.s[start..self.i].iter().map(|&c| if c == ',' { '.' } else { c }).collect();
                 let t = if t.starts_with('.') { format!("0{t}") } else { t };
@@ -468,6 +487,21 @@ fn group(num: &str, out: &mut String) {
     out.push_str(&num[int_len..]);
 }
 
+/// Des heures en clair : « 4h15 », « 0h01m30 ». Arrondi à la seconde.
+pub fn format_time(v: Val) -> String {
+    let s = (v.f() * 3600.0).round();
+    if s.abs() >= 1e13 {
+        return format!("{}h", format(v));
+    }
+    let (sign, s) = (if s < 0.0 { "−" } else { "" }, s.abs() as u64);
+    let rest = if s % 60 > 0 { format!("m{:02}", s % 60) } else { String::new() };
+    format!("{sign}{}h{:02}{rest}", s / 3600, s / 60 % 60)
+}
+/// Un résultat, en heures ou en chiffres.
+pub fn show(v: Val, hours: bool) -> String {
+    if hours { format_time(v) } else { format(v) }
+}
+
 pub fn format(v: Val) -> String {
     let s = plain(v);
     let mut out = String::new();
@@ -483,20 +517,20 @@ pub fn format(v: Val) -> String {
 }
 
 fn is_operand_end(c: char) -> bool {
-    c.is_ascii_digit() || matches!(c, ',' | ')' | '%' | '²' | '!' | 'π' | 'e' | ANS)
+    c.is_ascii_digit() || matches!(c, ',' | 'h' | ')' | '%' | '²' | '!' | 'π' | 'e' | ANS)
 }
 fn starts_value(c: char) -> bool {
     c.is_ascii_digit() || matches!(c, ',' | 'π' | 'e' | '√' | '(' | ANS) || func(c).is_some()
 }
 fn in_number(c: char) -> bool {
-    c.is_ascii_digit() || c == ','
+    c.is_ascii_digit() || matches!(c, ',' | 'h')
 }
 
 pub fn pretty(expr: &[char], ans: Val) -> String {
-    pretty_at(expr, ans, usize::MAX).0
+    pretty_at(expr, ans, usize::MAX, false).0
 }
 /// Le calcul écrit pour l'écran, et la place du curseur dans ce texte.
-pub fn pretty_at(expr: &[char], ans: Val, cur: usize) -> (String, usize) {
+pub fn pretty_at(expr: &[char], ans: Val, cur: usize, hours: bool) -> (String, usize) {
     let mut out = String::new();
     let mut at = None;
     let mut i = 0;
@@ -505,10 +539,22 @@ pub fn pretty_at(expr: &[char], ans: Val, cur: usize) -> (String, usize) {
             at = Some(out.len());
         }
         let c = expr[i];
-        if c.is_ascii_digit() || c == ',' {
+        if in_number(c) {
             let start = i;
-            while i < expr.len() && (expr[i].is_ascii_digit() || expr[i] == ',') {
+            while i < expr.len() && in_number(expr[i]) {
                 i += 1;
+            }
+            if expr[start..i].contains(&'h') {
+                // Le deuxième « h » sépare les minutes des secondes : il s'écrit « m ».
+                if (start + 1..i).contains(&cur) {
+                    at = Some(out.len() + cur - start);
+                }
+                let mut n = 0;
+                for &c in &expr[start..i] {
+                    n += (c == 'h') as i32;
+                    out.push(if c == 'h' && n == 2 { 'm' } else { c });
+                }
+                continue;
             }
             let n: String = expr[start..i].iter().collect();
             if (start + 1..i).contains(&cur) {
@@ -526,7 +572,7 @@ pub fn pretty_at(expr: &[char], ans: Val, cur: usize) -> (String, usize) {
             out.push(c);
             out.push('\u{2009}');
         } else if c == ANS {
-            out.push_str(&format(ans));
+            out.push_str(&show(ans, hours));
         } else if let Some(f) = func(c) {
             out.push_str(f);
         } else {
@@ -564,11 +610,13 @@ pub struct Editor {
     pub done: bool,
     /// Angles en radians.
     pub rad: bool,
+    /// Calcul d'heures : la virgule écrit « h », les résultats sont en heures et minutes.
+    pub hours: bool,
 }
 
 impl Default for Editor {
     fn default() -> Self {
-        Self { expr: Vec::with_capacity(MAX_LEN + 4), cur: 0, tail: Vec::new(), ans: Val::D(Decimal::ZERO), done: false, rad: false }
+        Self { expr: Vec::with_capacity(MAX_LEN + 4), cur: 0, tail: Vec::new(), ans: Val::D(Decimal::ZERO), done: false, rad: false, hours: false }
     }
 }
 
@@ -586,6 +634,14 @@ impl Editor {
     /// Le contenu a changé depuis cet état. La place du curseur ne compte pas.
     pub fn differs(&self, s: &Snap) -> bool {
         self.expr != s.expr || self.done != s.done || self.ans != s.ans
+    }
+
+    /// Le calcul écrit pour l'écran, et la place du curseur s'il était en `cur`.
+    pub fn text_at(&self, cur: usize) -> (String, usize) {
+        pretty_at(&self.expr, self.ans, cur, self.hours)
+    }
+    pub fn text(&self) -> String {
+        self.text_at(usize::MAX).0
     }
 
     /// Modifie le calcul à la place du curseur : `f` ne voit que ce qui est avant.
@@ -675,10 +731,19 @@ impl Editor {
                 if self.expr.len() - start + self.number_rest().len() >= 28 {
                     return false;
                 }
+                // Deux chiffres pour les minutes, deux pour les secondes.
+                if let Some(h) = self.expr[start.min(self.expr.len())..].iter().rposition(|c| *c == 'h') {
+                    let after = self.number_rest().iter().take_while(|c| **c != 'h').count();
+                    if self.expr.len() - start - h - 1 + after >= 2 {
+                        return false;
+                    }
+                }
             }
-            ',' => {
+            ',' | 'h' => {
                 let start = self.number_start();
-                if self.expr[start..].contains(&',') || self.number_rest().contains(&',') {
+                let has = |x: char| self.expr[start..].iter().chain(self.number_rest()).filter(|c| **c == x).count();
+                let full = if c == 'h' { !self.hours || has(',') > 0 || has('h') > 1 || self.last() == Some('h') || self.tail.first() == Some(&'h') } else { has(',') + has('h') > 0 };
+                if full {
                     return false;
                 }
                 if start == self.expr.len() {
@@ -761,8 +826,8 @@ impl Editor {
     }
 
     /// Écrit le dernier résultat avec ses chiffres. Un nombre avec exposant reste entier.
-    fn spell(ans: Val, side: &mut Vec<char>, i: usize) -> bool {
-        let t = plain(ans);
+    fn spell(ans: Val, hours: bool, side: &mut Vec<char>, i: usize) -> bool {
+        let t = if hours { format_time(ans).replace('m', "h") } else { plain(ans) };
         let ok = !t.contains('E');
         if ok {
             side.splice(i..i + 1, t.chars());
@@ -775,7 +840,7 @@ impl Editor {
         self.at_cursor(|e| {
             if e.last() == Some(ANS) {
                 let i = e.expr.len() - 1;
-                Self::spell(e.ans, &mut e.expr, i);
+                Self::spell(e.ans, e.hours, &mut e.expr, i);
             }
             let gone = e.expr.pop();
             if gone == Some('(') && e.last().is_some_and(|c| func(c).is_some()) {
@@ -789,7 +854,7 @@ impl Editor {
             let (last, next) = (e.last(), e.tail.first().copied());
             if digits(last) && digits(next) && (last == Some(ANS) || next == Some(ANS)) {
                 let i = e.expr.len() - 1;
-                let ok = (last != Some(ANS) || Self::spell(e.ans, &mut e.expr, i)) && (next != Some(ANS) || Self::spell(e.ans, &mut e.tail, 0));
+                let ok = (last != Some(ANS) || Self::spell(e.ans, e.hours, &mut e.expr, i)) && (next != Some(ANS) || Self::spell(e.ans, e.hours, &mut e.tail, 0));
                 if !ok {
                     e.expr.extend(gone);
                 }
@@ -853,7 +918,7 @@ impl Editor {
         eval(&self.expr, self.ans, self.rad)
     }
     pub fn preview(&self) -> Option<Val> {
-        let trivial = self.expr.iter().all(|c| in_number(*c) || *c == ANS);
+        let trivial = self.expr.iter().all(|c| in_number(*c) && *c != 'h' || *c == ANS);
         if self.done || trivial {
             return None;
         }
@@ -865,7 +930,7 @@ impl Editor {
             return Ok(None);
         }
         let v = self.eval()?;
-        let text = pretty(&self.expr, self.ans);
+        let text = self.text();
         self.set_result(v);
         Ok(Some((text, v)))
     }
@@ -917,6 +982,31 @@ impl Editor {
                 if n.is_empty() {
                     continue;
                 }
+                if self.hours {
+                    // « 2h45 », « 2:45 », « 2 h 45 min » ou « 45 min ».
+                    let word = |mut k: usize| {
+                        while t.get(k).is_some_and(|c| c.is_whitespace()) {
+                            k += 1;
+                        }
+                        let w: String = t[k..].iter().take_while(|c| c.is_alphabetic()).collect::<String>().to_lowercase();
+                        if t.get(k) == Some(&':') { (":".to_string(), k + 1) } else { let n = w.chars().count(); (w, k + n) }
+                    };
+                    let (w, next) = word(i);
+                    let alone = !self.expr[self.number_start()..].contains(&'h');
+                    if alone && matches!(w.as_str(), "min" | "mn" | "minutes" | "minute") {
+                        "0h".chars().for_each(|c| _ = self.push(c));
+                    }
+                    n.iter().for_each(|&c| _ = self.push(c));
+                    match w.as_str() {
+                        "h" | ":" | "heure" | "heures" => _ = self.push('h'),
+                        "m" | "min" if !alone && word_digit(&t, next) => _ = self.push('h'),
+                        _ => {}
+                    }
+                    if matches!(w.as_str(), "h" | ":" | "heure" | "heures" | "m" | "min" | "mn" | "minute" | "minutes" | "s" | "sec") {
+                        i = next;
+                    }
+                    continue;
+                }
                 // 1,5E21 devient (1,5×10^21).
                 let sign = matches!(t.get(i + 1), Some('+')) || minus(t.get(i + 1));
                 let from = i + 1 + sign as usize;
@@ -959,6 +1049,11 @@ impl Editor {
             i += 1;
         }
     }
+}
+
+/// Un chiffre suit, après des espaces.
+fn word_digit(t: &[char], from: usize) -> bool {
+    t.get(from..).and_then(|t| t.iter().find(|c| !c.is_whitespace())).is_some_and(char::is_ascii_digit)
 }
 
 /// Retire les séparateurs de milliers d'un nombre écrit à la française ou à l'anglaise.
@@ -1161,9 +1256,51 @@ mod tests {
         }
         // Place du curseur dans le texte affiché, avec les espaces des milliers.
         let e: Vec<char> = "1234567,89+s(5)".chars().collect();
-        let shown: Vec<String> = (0..=e.len()).map(|i| pretty_at(&e, Val::F(0.0), i)).map(|(t, at)| t[..at].replace('\u{202f}', " ").replace('\u{2009}', "")).collect();
+        let shown: Vec<String> = (0..=e.len()).map(|i| pretty_at(&e, Val::F(0.0), i, false)).map(|(t, at)| t[..at].replace('\u{202f}', " ").replace('\u{2009}', "")).collect();
         assert_eq!(shown[..12], ["", "1", "1 2", "1 23", "1 234", "1 234 5", "1 234 56", "1 234 567", "1 234 567,", "1 234 567,8", "1 234 567,89", "1 234 567,89+"]);
         assert_eq!(shown[15], "1 234 567,89+sin(5)");
+    }
+
+    /// Heures, minutes et secondes.
+    #[test]
+    fn heures() {
+        let go = |s: &str| {
+            let mut ed = Editor { hours: true, ..Editor::default() };
+            s.chars().for_each(|c| _ = ed.push(c));
+            (ed.text().replace('\u{2009}', ""), ed.eval().map_or_else(|e| format!("{e:?}"), format_time))
+        };
+        for (typed, shown, r) in [
+            ("2h45+1h30", "2h45+1h30", "4h15"), ("2h+30", "2h+30", "32h00"), ("0h20×3", "0h20×3", "1h00"), ("7h30×5", "7h30×5", "37h30"),
+            ("1h30−2h", "1h30−2h", "−0h30"), ("8h÷3", "8h÷3", "2h40"), ("h45", "0h45", "0h45"), ("1h2h3", "1h2m3", "1h02m03"), ("1hh30", "1h30", "1h30"),
+            ("1h30h15h9", "1h30m15", "1h30m15"), ("1h456", "1h45", "1h45"), ("0h90", "0h90", "1h30"), ("1h30,5", "1h30", "1h30"), ("1,5h30", "1,530", "1h31m48"), ("0h00h30+0h00h31", "0h00m30+0h00m31", "0h01m01"),
+            ("17h45−9h", "17h45−9h", "8h45"), ("10h÷0h20", "10h÷0h20", "30h00"), ("1h+10%", "1h+10%", "1h06"), ("999999h59+0h01", "999999h59+0h01", "1000000h00"),
+        ] {
+            assert_eq!(go(typed), (shown.to_string(), r.to_string()), "{typed}");
+        }
+        // Coller des heures écrites de plusieurs façons.
+        for (t, r) in [("2h45 + 1h30", "4h15"), ("2:45+1:30", "4h15"), ("2 h 45 min", "2h45"), ("45 min + 15 min", "1h00"), ("1h 5m 30s", "1h05m30"), ("8:30-17:00", "−8h30"), ("3 heures", "3h00"), ("4,25", "4h15"), ("7h30 x 5", "37h30")] {
+            let mut ed = Editor { hours: true, ..Editor::default() };
+            ed.paste(t);
+            assert_eq!(format_time(ed.eval().unwrap()), r, "{t}");
+        }
+        // Le résultat se prolonge, s'efface chiffre par chiffre, et reste juste hors du mode heures.
+        let mut ed = Editor { hours: true, ..Editor::default() };
+        "2h45+1h30".chars().for_each(|c| _ = ed.push(c));
+        assert_eq!(ed.equals().unwrap().unwrap().0.replace('\u{2009}', ""), "2h45+1h30");
+        assert_eq!(ed.text(), "4h15");
+        "+0h45".chars().for_each(|c| _ = ed.push(c));
+        assert_eq!((ed.text().replace('\u{2009}', "").as_str(), format_time(ed.eval().unwrap()).as_str()), ("4h15+0h45", "5h00"));
+        _ = ed.equals();
+        ed.backspace();
+        assert_eq!(ed.text(), "5h0");
+        ed.push('5');
+        assert_eq!((ed.text().as_str(), ed.eval().map(plain)), ("5h05", Ok("5,083333333333333".into())));
+        ed.hours = false;
+        assert!(!ed.push('h') && ed.push('+') && !ed.push('h'));
+        // Curseur : une place par signe.
+        let e: Vec<char> = "1h30h20+2".chars().collect();
+        let at: Vec<usize> = (0..8).map(|i| pretty_at(&e, Val::F(0.0), i, true).1).collect();
+        assert_eq!(at, [0, 1, 2, 3, 4, 5, 6, 7]);
     }
 
     /// Des frappes au hasard ne doivent jamais faire planter le programme.
@@ -1173,7 +1310,7 @@ mod tests {
         let mut ed = Editor::default();
         for _ in 0..400_000 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            match (seed >> 33) % 40 {
+            match (seed >> 33) % 43 {
                 n @ 0..=9 => { ed.push((b'0' + n as u8) as char); }
                 n @ 10..=20 => { ed.push([',', '+', '−', '×', '÷', '^', '²', '%', 'π', '√', ')'][n as usize - 10]); }
                 21 => ed.paren(),
@@ -1187,12 +1324,14 @@ mod tests {
                 36 => { ed.push(FUNCS[(seed >> 50) as usize % 8].0); }
                 37 => { ed.push(['e', '!', '('][(seed >> 50) as usize % 3]); }
                 38 => ed.inverse(),
+                39 | 40 => { ed.push('h'); }
+                41 => { if seed >> 58 == 0 { ed.hours = !ed.hours } }
                 _ => { if seed >> 60 == 0 { ed.clear() } }
             }
             ed.preview();
             assert!(ed.cur <= ed.expr.len() && ed.expr.len() < 200 && ed.tail.is_empty());
-            let (t, at) = pretty_at(&ed.expr, ed.ans, ed.cur);
-            assert!(t.is_char_boundary(at) && t == pretty(&ed.expr, ed.ans));
+            let (t, at) = ed.text_at(ed.cur);
+            assert!(t.is_char_boundary(at) && t == ed.text());
         }
     }
 }

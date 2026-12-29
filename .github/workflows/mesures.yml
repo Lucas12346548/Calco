@@ -8,7 +8,7 @@ permissions:
 jobs:
   essais:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 48
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
@@ -21,11 +21,11 @@ jobs:
           Get-Content dist/calco-update.txt
       - shell: pwsh
         if: always()
-        timeout-minutes: 7
+        timeout-minutes: 8
         run: ./essais/windows.ps1
       - shell: pwsh
         if: always()
-        timeout-minutes: 14
+        timeout-minutes: 18
         run: ./essais/fonctions.ps1
       - shell: pwsh
         if: always()

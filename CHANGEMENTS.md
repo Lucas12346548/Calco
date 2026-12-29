@@ -4,6 +4,19 @@ Toutes les notes de version sont ici. Calco, GitHub et Discord lisent ce fichier
 
 Pour ajouter une version, écris une partie `## Version X` en haut de la liste. Range chaque changement sous une de ces catégories : `### ✨ Nouveautés`, `### 🔧 Améliorations`, `### 🐛 Corrections de bugs`, `### ⚡ Performances`, `### 🎨 Interface`. Une ligne par changement : `- **Titre** : explication.`
 
+## Version 1.5.0
+
+### ✨ Nouveautés
+- **Calcul d'heures** : dans le convertisseur, choisis Heures. 2h45 + 1h30 donne 4h15. La touche h prend la place de la virgule.
+- **Historique gardé** : tes 50 derniers calculs reviennent quand tu rouvres Calco. Un interrupteur dans les paramètres coupe ça.
+- **Taille de la fenêtre** : tire un bord ou un coin, ou garde Ctrl et tourne la molette. Les paramètres ont aussi deux boutons.
+- **Place de la fenêtre** : Calco se rouvre là où tu l'as laissé, à la même taille.
+
+### 🔧 Améliorations
+- **Aide complétée** : elle explique les heures pas à pas, la fenêtre et l'historique. F1 l'ouvre.
+- **Collage d'heures** : dans Heures, tu peux coller 2h45, 2:45 ou 45 min.
+- **Deux fenêtres** : une deuxième fenêtre de Calco s'ouvre un peu à côté de la première.
+
 ## Version 1.4.0
 
 ### ✨ Nouveautés

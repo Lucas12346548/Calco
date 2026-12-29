@@ -25,8 +25,10 @@ const fn u(sign: &'static str, name: &'static str, size: &'static str) -> Unit {
 /// Place de l'argent et de la température dans la liste.
 pub const MONEY: usize = 0;
 const HEAT: usize = 3;
+/// Calcul d'heures. La première unité s'écrit « 4h15 », la valeur reste en heures.
+pub const HOURS: usize = 9;
 
-pub static KINDS: [Kind; 9] = [
+pub static KINDS: [Kind; 10] = [
     Kind { name: "Argent", hint: "euro, dollar, livre", start: (0, 1), units: &[
         u("€", "euro", "EUR"), u("$", "dollar américain", "USD"), u("£", "livre sterling", "GBP"), u("CHF", "franc suisse", "CHF"),
         u("C$", "dollar canadien", "CAD"), u("¥", "yen", "JPY"), u("A$", "dollar australien", "AUD"), u("CNY", "yuan", "CNY"),
@@ -62,6 +64,9 @@ pub static KINDS: [Kind; 9] = [
     Kind { name: "Volume", hint: "litre, m³, gallon", start: (2, 0), units: &[
         u("ml", "millilitre", "0.001"), u("cl", "centilitre", "0.01"), u("l", "litre", "1"), u("m³", "mètre cube", "1000"),
         u("càc", "cuillère à café", "0.005"), u("càs", "cuillère à soupe", "0.015"), u("gal", "gallon américain", "3.785411784"),
+    ] },
+    Kind { name: "Heures", hint: "2h45 + 1h30", start: (0, 0), units: &[
+        u("h min", "heures et minutes", "3600"), u("h", "heures à virgule", "3600"), u("min", "minutes", "60"), u("s", "secondes", "1"),
     ] },
 ];
 

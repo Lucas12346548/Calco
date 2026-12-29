@@ -1,6 +1,6 @@
 //! Le convertisseur. Il prend la place de l'écran et garde le clavier : le nombre se tape comme un calcul.
 use super::*;
-use crate::units::{self, KINDS, MONEY, Rates};
+use crate::units::{self, HOURS, KINDS, MONEY, Rates};
 
 /// Où en sont les taux de change.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -64,10 +64,20 @@ impl Converter {
         KINDS[self.kind].units[self.unit[i]].sign
     }
     pub fn convert(&self, v: Val) -> Option<Val> {
-        units::convert(self.kind, self.unit[0], self.unit[1], v, self.rates.as_deref()).map(|v| units::nice(self.kind, v))
+        let v = units::convert(self.kind, self.unit[0], self.unit[1], v, self.rates.as_deref())?;
+        // Les heures s'arrondissent à la seconde au moment d'être écrites.
+        Some(if self.in_time(1) { v } else { units::nice(self.kind, v) })
+    }
+    /// Ce côté s'écrit en heures et minutes.
+    pub fn in_time(&self, i: usize) -> bool {
+        self.kind == HOURS && self.unit[i] == 0
+    }
+    /// Un résultat, prêt à être lu.
+    pub fn show(&self, v: Val) -> String {
+        engine::show(v, self.in_time(1))
     }
     /// « 1 km = 0,621371192 mi », ou pourquoi il n'y a pas de taux.
-    fn hint(&self) -> String {
+    fn hint(&self, typed: Option<Val>) -> String {
         if self.kind == MONEY {
             let state = match (&self.rates, self.net) {
                 (_, Net::Loading) => return "Lecture des taux…".into(),
@@ -78,12 +88,43 @@ impl Converter {
             };
             return state;
         }
+        if self.kind == HOURS {
+            // La même durée sous une autre forme, ou un exemple tant que rien n'est tapé.
+            let Some(v) = typed else {
+                return if self.in_time(0) { "Exemple : 2h45 + 1h30" } else { "Tape un nombre" }.into();
+            };
+            let Some(h) = units::convert(HOURS, self.unit[0], 0, v, None) else { return String::new() };
+            let min = units::convert(HOURS, 0, 2, h, None).map(|m| units::nice(HOURS, m));
+            return match min {
+                Some(m) if self.in_time(1) => format!("{} h = {} min", engine::format(rounded(h)), engine::format(rounded(m))),
+                _ => engine::format_time(h),
+            };
+        }
         let one = Val::D(1.into());
         self.convert(one).map_or(String::new(), |v| format!("1 {} = {} {}", self.sign(0), engine::format(v), self.sign(1)))
     }
 }
 
+/// Deux chiffres après la virgule suffisent pour une indication.
+fn rounded(v: Val) -> Val {
+    Val::F((v.f() * 100.0).round() / 100.0)
+}
+
 impl Ui {
+    /// Accorde la saisie avec le convertisseur : en heures, la virgule devient « h ».
+    pub(super) fn sync_hours(&mut self) {
+        let on = self.conv.open && self.conv.in_time(0);
+        if on != self.ed.hours {
+            self.ed.hours = on;
+            if self.ed.done {
+                self.main = self.ed.text();
+            } else {
+                self.refresh();
+            }
+            self.mark_all();
+        }
+    }
+
     pub fn set_net(&mut self, n: Net) {
         self.conv.net = n;
         self.mark(DISPLAY);
@@ -171,7 +212,8 @@ impl Ui {
         if self.copied > 0.0 {
             c.text_right("Copié", sx - 9.0, y + 19.0, 13.0, Medium, p.op_ink, 1.0);
         } else {
-            let t = self.conv.hint();
+            let typed = if self.ed.expr.is_empty() { None } else { self.ed.eval().ok() };
+            let t = self.conv.hint(typed);
             let room = sx - 9.0 - (x + w) - 8.0;
             let size = 11.5 * (room / c.measure(&t, 11.5, Regular).max(1.0)).min(1.0);
             c.text_right(&t, sx - 9.0, y + 18.5, size, Regular, p.dim, 1.0);
@@ -202,7 +244,7 @@ impl Ui {
         let [_, y, _, h] = card(1);
         let (x0, x1) = VALUE;
         let (t, big, w, ink) = match self.converted() {
-            Ok(Some(v)) => (engine::format(v), 27.0, Regular, p.accent),
+            Ok(Some(v)) => (self.conv.show(v), 27.0, Regular, p.accent),
             Ok(None) => ("…".into(), 27.0, Regular, p.dim),
             Err(e) => (e.message().to_string(), 14.0, Medium, p.danger),
         };

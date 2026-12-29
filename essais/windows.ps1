@@ -18,7 +18,7 @@ function Code($argument) {
 $cles = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $bureau = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Calco.lnk'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Calco.lnk'
-foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELANCER /LOG=x'), @('1.3.0', '/S', '/S /RELANCER'))) {
+foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELANCER /LOG=x'), @('1.3.0', '/S', '/S /RELANCER'), @('1.4.0', '/S', '/S /RELANCER'))) {
     $ancien = Join-Path $env:TEMP "Calco-$($v[0]).exe"
     Invoke-WebRequest "https://github.com/Lucas12346548/Calco/releases/download/v$($v[0])/Calco-$($v[0])-Installateur.exe" -OutFile $ancien
     Start-Process $ancien -ArgumentList $v[1] -Wait
@@ -58,6 +58,7 @@ function Mesure($quand, $id) {
 New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Auto -PropertyType DWord -Value 0 | Out-Null
 # Port du serveur d'essai, lu seulement par la version d'essai de Calco-maj.exe.
 $env:CALCO_ESSAI_PORT = '8765'
+Remove-Item "$env:LOCALAPPDATA\Calco\historique.txt" -ErrorAction SilentlyContinue
 $calco = Start-Process $exe -PassThru
 Start-Sleep 1
 $max = Mesure 'à l''ouverture' $calco.Id
@@ -141,6 +142,9 @@ Start-Process (Join-Path $dossier 'Desinstaller.exe') -ArgumentList '/S' -Wait
 Attendre 'désinstallation' 30 { -not (Test-Path $dossier) -and -not (Test-Path "$cles\Calco") }
 if (-not (Test-Path 'HKCU:\Software\Calco')) { throw 'les réglages devaient rester' }
 if ((Test-Path $bureau) -or (Test-Path $menu)) { throw 'des raccourcis sont restés' }
-if (Get-ChildItem "$env:LOCALAPPDATA\Calco" -ErrorAction SilentlyContinue) { throw 'des téléchargements sont restés' }
+# Sans « Effacer mes réglages », l'historique reste avec eux. Rien d'autre.
+$noms = (Get-ChildItem "$env:LOCALAPPDATA\Calco" -ErrorAction SilentlyContinue).Name -join ' '
+if ($noms -ne 'historique.txt') { throw "dossier de Calco après la désinstallation : $noms" }
+Remove-Item "$env:LOCALAPPDATA\Calco" -Recurse
 Write-Host 'Tous les essais sont bons.'
 exit 0

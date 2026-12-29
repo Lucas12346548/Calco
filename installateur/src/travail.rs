@@ -418,11 +418,11 @@ fn remove_files(dir: &Path) -> bool {
     ok
 }
 
-/// Fichiers laissés par les mises à jour. Rien d'autre n'est touché dans ce dossier.
-fn remove_downloads(dir: &Path) {
+/// Fichiers laissés par les mises à jour, et l'historique si la personne efface ses réglages. Rien d'autre n'est touché dans ce dossier.
+fn remove_downloads(dir: &Path, erase: bool) {
     for f in fs::read_dir(dir).into_iter().flatten().flatten() {
         let n = f.file_name().to_string_lossy().into_owned();
-        if n == "historique.txt" || n == "installation.log" || n.starts_with("Calco-") && n.ends_with("-Installateur.exe") {
+        if n.starts_with("historique.") && erase || n == "installation.log" || n.starts_with("Calco-") && n.ends_with("-Installateur.exe") {
             let _ = fs::remove_file(f.path());
         }
     }
@@ -446,7 +446,7 @@ pub fn uninstall(folder: &Path, erase: bool, step: &dyn Fn(f32, &'static str)) -
     }
     // Téléchargements des mises à jour.
     if let Some(d) = known_folder(&FOLDERID_LocalAppData) {
-        remove_downloads(&d.join("Calco"));
+        remove_downloads(&d.join("Calco"), erase);
     }
     step(0.8, "Registre");
     touche::set(&folder.join(CALCO), false);

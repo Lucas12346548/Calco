@@ -36,7 +36,7 @@ public static class Mes {
     var a = new Random(seed); var s = Stopwatch.StartNew(); int n = 0; string k = "0123456789+-*/^(),%!prhtscf=\r\b\x1b\x1a\x19";
     while (s.Elapsed.TotalSeconds < seconds) {
       int q = a.Next(10);
-      if (q < 4) { int y = a.Next(8, 572), x = a.Next(8, y < 46 ? 150 : 332); Move(h, x, y); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(a.Next(12)); mouse_event(4,0,0,0,UIntPtr.Zero); }
+      if (q < 4) { int y = a.Next(8, 572), x = a.Next(8, y < 46 ? 150 : 332); double z = Zoom(h); Move(h, x * z, y * z); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(a.Next(12)); mouse_event(4,0,0,0,UIntPtr.Zero); }
       else if (q < 8) PostMessage(h, 0x102, (IntPtr)k[a.Next(k.Length)], IntPtr.Zero);
       else if (q < 9) PostMessage(h, 0x20A, (IntPtr)((a.Next(-3, 4) * 120) << 16), IntPtr.Zero);
       else PostMessage(h, 0x100, (IntPtr)new[] { 0x21, 0x22, 0x23, 0x24, 0x26, 0x28, 0x2E, 0x78, 0x25, 0x27, 0x25, 0x70 }[a.Next(12)], IntPtr.Zero);
@@ -47,6 +47,14 @@ public static class Mes {
   public static void Tap(byte v) { keybd_event(v, 0, 1, UIntPtr.Zero); Thread.Sleep(40); keybd_event(v, 0, 3, UIntPtr.Zero); }
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
+  [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int t, bool r);
+  // Taille de Calco par rapport à sa taille de base.
+  public static double Zoom(IntPtr h) { R r; GetWindowRect(h, out r); return (r.r - r.l) / 340.0; }
+  // Glisse la souris, bouton enfoncé, depuis un point de la fenêtre.
+  public static void Drag(IntPtr h, double x, double y, int dx, int dy) { R r; GetWindowRect(h, out r); int a = r.l + (int)x, b = r.t + (int)y; SetCursorPos(a, b); Thread.Sleep(80); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(80);
+    for (int i = 1; i <= 10; i++) { SetCursorPos(a + dx * i / 10, b + dy * i / 10); Thread.Sleep(25); } Thread.Sleep(80); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(150); }
+  // Ctrl et une touche, comme au clavier.
+  public static void Ctrl(byte v) { keybd_event(0x11, 0, 0, UIntPtr.Zero); Thread.Sleep(30); keybd_event(v, 0, 0, UIntPtr.Zero); Thread.Sleep(30); keybd_event(v, 0, 2, UIntPtr.Zero); Thread.Sleep(30); keybd_event(0x11, 0, 2, UIntPtr.Zero); Thread.Sleep(120); }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   // Temps en millisecondes avant que la fenêtre soit visible.
   public static double Wait(string c, Stopwatch s, int max) { while (s.ElapsedMilliseconds < max) { var h = FindWindow(c, null); if (h != IntPtr.Zero && IsWindowVisible(h)) return s.Elapsed.TotalMilliseconds; Thread.SpinWait(2000); } return -1; }
@@ -76,6 +84,8 @@ function Attendre($quoi, $secondes, $test) {
 }
 # Mémoire privée d'un programme : le chiffre du Gestionnaire des tâches, en Mo.
 function Ram($id) { [math]::Round((Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id").WorkingSetPrivate / 1MB, 2) }
+# Place et taille d'une fenêtre, en une ligne facile à comparer.
+function Cadre($h) { $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r); "$($r.l) $($r.t) $($r.r - $r.l) $($r.b - $r.t)" }
 function Fenetre($classe) { [Mes]::FindWindow($classe, [NullString]::Value) }
 function Photo($h, $fichier) {
     $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r)

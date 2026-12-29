@@ -158,6 +158,7 @@ foreach ($e in 100, 125, 150, 200) {
 
 # Désinstallation avec la fenêtre, en effaçant les réglages.
 New-Item -Force 'HKCU:\Software\Calco' | Out-Null
+New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\Calco" | Out-Null; Set-Content "$env:LOCALAPPDATA\Calco\historique.txt" "d2`t1 + 1"
 Start-Process "$autre\Calco\Desinstaller.exe"
 Attendre 'fenêtre de désinstallation' 10 { (Fenetre 'CalcoInstallateur') -ne [IntPtr]::Zero }
 $h = Fenetre 'CalcoInstallateur'; Start-Sleep 1
@@ -165,7 +166,7 @@ $h = Fenetre 'CalcoInstallateur'; Start-Sleep 1
 [Mes]::Key($h, 13)
 Attendre 'désinstallation' 20 { [Mes]::Title($h) -eq 'Calco est désinstallé' }
 Start-Sleep 1; Photo $h "$Captures/7-desinstalle.png"; [Mes]::Key($h, 27)
-foreach ($x in "$autre\Calco", $cle, 'HKCU:\Software\Calco', $bureau, $menu, $app) { if (Test-Path $x) { throw "il reste $x" } }
+foreach ($x in "$autre\Calco", $cle, 'HKCU:\Software\Calco', $bureau, $menu, $app, "$env:LOCALAPPDATA\Calco") { if (Test-Path $x) { throw "il reste $x" } }
 if (-not (Test-Path $autre)) { throw 'un dossier de l utilisateur a été effacé' }
 $q = Start-Process $setup '/S' -PassThru -Wait; Vider
 if ((Get-ChildItem $env:TEMP -Filter 'Calco-desinstallation-*').Count -gt 1) { throw 'les copies temporaires s accumulent' }

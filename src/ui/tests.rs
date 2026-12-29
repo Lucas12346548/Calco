@@ -49,8 +49,8 @@ fn zones_et_robustesse() {
                 15..=22 => {
                     ui.act([
                         Act::Science, Act::Convert, Act::Kinds, Act::Side(0), Act::Side(1), Act::Swap, Act::Left, Act::Right, Act::Begin, Act::End, Act::Delete, Act::Undo,
-                        Act::Redo, Act::Reopen, Act::Help, Act::Inverse, Act::Angle, Act::Ch('s'), Act::Ch('!'), Act::Left, Act::Kind((seed >> 9) as usize % 9), Act::Unit((seed >> 9) as usize % 3),
-                    ][(seed >> 5) as usize % 22]);
+                        Act::Redo, Act::Reopen, Act::Help, Act::Inverse, Act::Angle, Act::Ch('s'), Act::Ch('!'), Act::Left, Act::Kind((seed >> 9) as usize % 10), Act::Unit((seed >> 9) as usize % 3), Act::Kind(9), Act::Ch(','), Act::Larger, Act::Smaller, Act::Keep,
+                    ][(seed >> 5) as usize % 27]);
                 }
                 23 => ui.set_net([Net::Idle, Net::Loading, Net::Offline][(seed % 3) as usize]),
                 24 => ui.set_rates(crate::units::Rates::read("2026-12-28 USD=1.0677").unwrap()),
@@ -448,10 +448,10 @@ fn convertir() {
         for i in 0..kind.units.len() {
             pick(&mut ui, from, i);
             assert_eq!(ui.conv.unit[0], i);
-            assert_ne!(ui.conv.unit[0], ui.conv.unit[1]);
+            assert!(k == crate::units::HOURS || ui.conv.unit[0] != ui.conv.unit[1]);
             pick(&mut ui, to, i);
             assert_eq!(ui.conv.unit[1], i);
-            assert_ne!(ui.conv.unit[0], ui.conv.unit[1]);
+            assert!(k == crate::units::HOURS || ui.conv.unit[0] != ui.conv.unit[1]);
         }
         draw(&mut ui);
     }
@@ -473,7 +473,7 @@ fn convertir() {
     let mut again = Ui::new();
     again.set_prefs(kept, false);
     assert_eq!((again.conv.kind, again.conv.unit), (0, [1, 0]));
-    for bad in [u32::MAX, 0x09_00_00, 0x03_03_00, 0x03_00_09] {
+    for bad in [u32::MAX, 0x0A_00_00, 0x09_04_00, 0x03_03_00, 0x03_00_09] {
         again.set_prefs(Prefs { convert: bad, ..Prefs::default() }, false);
         assert_eq!((again.conv.kind, again.conv.unit), (0, [1, 0]), "{bad:x}");
     }
@@ -541,4 +541,98 @@ fn aide() {
     ui.escape();
     settle(&mut ui);
     assert!(!ui.panel_open && ui.sheet.is_none());
+}
+
+/// Calcul d'heures : la touche virgule écrit « h », partout la même durée.
+#[test]
+fn heures() {
+    let mut ui = Ui::new();
+    ui.act(Act::Convert);
+    ui.act(Act::Kinds);
+    settle(&mut ui);
+    let [x, y, w, h] = ui.placed(Ui::pick(9));
+    assert!(y + h < H - 8.0, "la carte Heures se voit sans défiler");
+    assert_eq!(click(&mut ui, x + w / 2.0, y + h / 2.0), Effect::Save);
+    settle(&mut ui);
+    assert!(ui.ed.hours);
+    let comma = ui.keys.iter().find(|k| k.act == Act::Ch(',')).map(|k| (k.r[0] + 20.0, k.r[1] + 20.0)).unwrap();
+    press(&mut ui, "2");
+    click(&mut ui, comma.0, comma.1);
+    press(&mut ui, "45+1");
+    assert_eq!(ui.letter('h'), Some(Act::Ch(',')));
+    assert_eq!(ui.letter(':'), Some(Act::Ch(',')));
+    press(&mut ui, ",30");
+    assert_eq!((shown(&ui).as_str(), ui.clipboard_text()), ("2h45+1h30", Ok("4h15".into())));
+    assert_eq!(ui.act(Act::Equals), Effect::Record);
+    assert_eq!(shown(&ui), "4h15");
+    // Heures à virgule, minutes, secondes.
+    for (i, r) in [(1, "4,25"), (2, "255"), (3, "15300"), (0, "4h15")] {
+        ui.act(Act::Side(1));
+        ui.act(Act::Unit(i));
+        assert_eq!(ui.clipboard_text(), Ok(r.into()));
+        draw(&mut ui);
+    }
+    // Hors du convertisseur, la durée vaut 4,25 et H rouvre l'historique.
+    ui.act(Act::Convert);
+    assert_eq!((shown(&ui).as_str(), ui.letter('h'), ui.letter(':')), ("4,25", Some(Act::History), None));
+    ui.act(Act::Convert);
+    assert_eq!(shown(&ui), "4h15");
+    // Des minutes vers des heures : la virgule redevient une virgule.
+    ui.act(Act::Side(1));
+    ui.act(Act::Unit(2));
+    ui.act(Act::Swap);
+    press(&mut ui, "C90,5");
+    assert_eq!((shown(&ui).as_str(), ui.clipboard_text()), ("90,5", Ok("1h30m30".into())));
+    assert_eq!(ui.last_record().map(|l| l.contains("2h45")), Some(true));
+}
+
+/// L'historique passe par le fichier et revient identique. Un fichier abîmé ne casse rien.
+#[test]
+fn historique_fichier() {
+    let mut ui = Ui::new();
+    press(&mut ui, "1÷3=C0,1+0,2=");
+    let mut file = String::new();
+    file += &ui.export_history();
+    let mut again = Ui::new();
+    again.import_history(&file);
+    assert!(again.history.len() == 2 && again.history == ui.history);
+    assert_eq!(ui.last_record().as_deref(), file.lines().next().map(|l| format!("{l}\n")).as_deref());
+    again.import_history("n'importe quoi\nd12\nfzz\tx\nd1,5\ty\n\t\t\n\u{0}\u{1}\t2");
+    assert_eq!(again.history.len(), 2);
+    assert_eq!((ui.act(Act::ForgetAll), ui.last_record()), (Effect::Forget, None));
+    assert_eq!((ui.act(Act::Keep), ui.prefs().keep), (Effect::Save, false));
+}
+
+/// Taille de la fenêtre : boutons des paramètres, bornes, et valeur abîmée.
+#[test]
+fn taille() {
+    let mut ui = Ui::new();
+    ui.act(Act::Settings);
+    settle(&mut ui);
+    let at = |ui: &Ui, a: Act| {
+        let [x, y, w, h] = ui.placed(ui.settings_rows().0.iter().flatten().find(|r| r.0 == a).unwrap().1);
+        (x + w / 2.0, y + h / 2.0)
+    };
+    for (a, want) in [(Act::Larger, 110), (Act::Larger, 120), (Act::Smaller, 110), (Act::NormalSize, 100), (Act::Smaller, 90)] {
+        let (x, y) = at(&ui, a);
+        assert_eq!((click(&mut ui, x, y), ui.prefs().size), (Effect::Resize, want));
+    }
+    ui.set_size(137);
+    ui.act(Act::Smaller);
+    assert_eq!(ui.prefs().size, 130);
+    ui.set_size(137);
+    ui.act(Act::Larger);
+    assert_eq!(ui.prefs().size, 140);
+    for _ in 0..40 {
+        ui.act(Act::Larger);
+    }
+    assert_eq!(ui.prefs().size, SIZES.1);
+    for _ in 0..40 {
+        ui.act(Act::Smaller);
+    }
+    assert_eq!(ui.prefs().size, SIZES.0);
+    for bad in [0, 5, u32::MAX] {
+        ui.set_prefs(Prefs { size: bad, ..Prefs::default() }, false);
+        assert!((SIZES.0..=SIZES.1).contains(&ui.prefs().size));
+    }
 }

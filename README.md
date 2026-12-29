@@ -36,14 +36,15 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier.
 2. Priorités et parenthèses, avec tout le calcul à l'écran.
 3. Racine, carré, puissance, pi et pourcentages, plus douze fonctions scientifiques.
 4. Convertisseur : douze monnaies et huit types d'unités.
-5. Correction au milieu du calcul, annuler et refaire.
-6. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
-7. Historique des 50 derniers calculs.
-8. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
-9. Fenêtre épinglée au dessus des autres.
-10. Copier et coller un calcul entier.
-11. Une aide dans les paramètres, et le nom de chaque bouton sous la souris.
-12. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
+5. Calcul d'heures : 2h45 + 1h30 donne 4h15.
+6. Correction au milieu du calcul, annuler et refaire.
+7. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
+8. Historique des 50 derniers calculs, gardé après la fermeture.
+9. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
+10. Fenêtre de la taille que tu veux, qui se rouvre au même endroit et peut rester au dessus des autres.
+11. Copier et coller un calcul entier.
+12. Une aide dans les paramètres, et le nom de chaque bouton sous la souris.
+13. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![Calco pendant la frappe, après le résultat, avec l'historique et avec les paramètres](images/ecrans.png)
 
@@ -79,7 +80,9 @@ La touche `( )` ouvre ou ferme la parenthèse selon le calcul. Une parenthèse o
 
 **Fonctions scientifiques** : la touche `f(x)` les montre. Appuie sur sin, tape 30, le résultat est 0,5. La touche Deg passe les angles en radians.
 
-Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pour reprendre son résultat. L'historique s'efface quand tu fermes Calco.
+Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pour reprendre son résultat. L'historique garde les 50 derniers calculs, même après la fermeture. Le bouton Effacer les supprime tous. Pour qu'il s'efface à chaque fermeture, coupe "Garder l'historique" dans les paramètres.
+
+**Taille et place** : tire un bord ou un coin de la fenêtre, ou garde Ctrl et tourne la molette. De 70 à 300 %, sans dépasser l'écran. Tire le haut pour la déplacer. Calco se rouvre au même endroit, à la même taille.
 
 ## Convertir
 
@@ -93,6 +96,23 @@ Clique sur une unité pour la changer. Les flèches à droite échangent les deu
 
 Les taux de change sont ceux de la [Banque centrale européenne](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html). Elle les publie une fois par jour ouvré, à titre d'information : ta banque applique le sien. Calco affiche leur date et garde les derniers pour marcher sans Internet.
 
+## Calculer des heures
+
+<img src="images/heures.png" width="640" alt="2h45 + 1h30 dans Calco, puis l'aide sur les heures">
+
+1. Ouvre le convertisseur avec les deux flèches, puis choisis Heures.
+2. Tape 2, la touche `h`, puis 45. La touche `h` prend la place de la virgule. Au clavier, H marche aussi.
+3. Continue ton calcul. Le résultat arrive tout seul.
+
+| Tu tapes | Résultat |
+| --- | --- |
+| `2h45 + 1h30` | 4h15 |
+| `17h30 − 9h` | 8h30 |
+| `7h30 × 5` | 37h30 |
+| `0h45 + 0h30` | 1h15 |
+
+Un nombre seul compte en heures : pour 30 minutes, tape `0h30`. Appuie une deuxième fois sur `h` pour les secondes : `1h30m20`. L'unité du bas donne aussi le résultat en heures à virgule, en minutes ou en secondes.
+
 ## Paramètres
 
 Clique sur l'engrenage à côté de l'épingle, ou appuie sur S. Échap ferme le panneau.
@@ -101,8 +121,10 @@ Clique sur l'engrenage à côté de l'épingle, ou appuie sur S. Échap ferme le
 2. Thème.
 3. Suivre Windows : un thème le jour, un autre la nuit.
 4. Animations.
-5. Touche Calculatrice : la touche du clavier ouvre Calco à la place de la calculatrice de Windows. Si Calco est déjà ouvert, elle le ramène devant. Coupée au départ.
-6. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
+5. Taille de la fenêtre.
+6. Garder l'historique après la fermeture.
+7. Touche Calculatrice : la touche du clavier ouvre Calco à la place de la calculatrice de Windows. Si Calco est déjà ouvert, elle le ramène devant. Coupée au départ.
+8. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
 
 ## Thèmes
 
@@ -133,10 +155,12 @@ Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix. Av
 | T | thèmes |
 | S | paramètres |
 | F1 | aide |
+| Ctrl + molette, Ctrl + `+`, Ctrl + `-` | changer la taille |
+| Ctrl + 0 | taille de base |
 | Ctrl + C | copier le résultat |
 | Ctrl + V | coller un calcul |
 
-Le point et la virgule marchent tous les deux.
+Le point et la virgule marchent tous les deux. Pendant un calcul d'heures, H écrit `h` : l'historique s'ouvre avec son bouton.
 
 ## Mise à jour
 

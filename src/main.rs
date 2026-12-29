@@ -14,7 +14,7 @@ fn main() {
 mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
-    use calco_core::ui::{Act, Effect, H, Net, Phase, Prefs, Ui, W};
+    use calco_core::ui::{Act, Effect, H, Net, Phase, Prefs, SIZES, Ui, W};
     use calco_core::units::Rates;
     use calco_core::{notes, touche};
     use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
@@ -46,6 +46,9 @@ mod win {
     const WM_SAVE_AND_CLOSE: u32 = WM_APP + 1;
     /// Calco-maj.exe a répondu : voir NEWS.
     const WM_NEWS: u32 = WM_APP + 2;
+    const HISTORY_MAX: usize = 50;
+    /// Ctrl enfoncé pendant un tour de molette.
+    const CTRL_HELD: u32 = 8;
     const CF_UNICODETEXT: u32 = 13;
     const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -99,6 +102,8 @@ mod win {
         last: Instant,
         running: bool,
         tracking: bool,
+        /// La souris tire un bord de la fenêtre.
+        sizing: bool,
     }
 
     impl App {
@@ -234,6 +239,8 @@ mod win {
             if RegisterClassExW(&wc) == 0 {
                 return;
             }
+            // Une deuxième fenêtre s'ouvre un peu plus loin, pour ne pas cacher la première.
+            let shift = if FindWindowW(class.as_ptr(), null()).is_null() { 0 } else { 32 };
             let hwnd = CreateWindowExW(
                 WS_EX_LAYERED | WS_EX_APPWINDOW,
                 class.as_ptr(),
@@ -245,6 +252,15 @@ mod win {
             if hwnd.is_null() {
                 return;
             }
+            // Même place que la dernière fois, si un écran s'y trouve encore.
+            let place = saved_place().map(|(x, y)| (x + shift, y + shift));
+            let place = place.filter(|&(x, y)| {
+                let r = RECT { left: x, top: y, right: x + W as i32, bottom: y + H as i32 };
+                !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_null()
+            });
+            if let Some((x, y)) = place {
+                SetWindowPos(hwnd, null_mut(), x, y, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+            }
             let dpi = GetDpiForWindow(hwnd).max(96);
             let small = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
             let hsmall = LoadImageW(inst, icon, IMAGE_ICON, small, small, LR_SHARED);
@@ -254,11 +270,11 @@ mod win {
             let mut ui = Ui::new();
             ui.set_system_motion(windows_animates());
             ui.set_prefs(read_prefs(), windows_is_light());
-            if let Some(f) = history_file() {
-                if let Ok(t) = std::fs::read_to_string(&f) {
-                    ui.import_history(&t);
-                    let _ = std::fs::remove_file(f);
-                }
+            if let Some(t) = history_file().and_then(|f| std::fs::read_to_string(f).ok()) {
+                ui.import_history(&t);
+            }
+            if !ui.prefs().keep {
+                forget_history();
             }
             // La version sans installation n'a pas Calco-maj.exe : elle ne cherche rien.
             let updates = updater().is_some();
@@ -282,20 +298,20 @@ mod win {
                 ui,
                 fonts,
                 surface: None,
-                scale: dpi as f32 / 96.0,
+                scale: 1.0,
                 last: Instant::now(),
                 running: false,
                 tracking: false,
+                sizing: false,
             };
 
-            // Centre dans l'écran, sans jamais dépasser sa hauteur.
-            let mut mi: MONITORINFO = zeroed();
-            mi.cbSize = size_of::<MONITORINFO>() as u32;
-            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mut mi);
-            let r = mi.rcWork;
-            app.scale = fit_scale(app.scale, r);
+            // Sinon, le centre de l'écran. Calco ne dépasse jamais sa hauteur.
+            let r = work_area(hwnd);
+            app.scale = wanted_scale(dpi, app.ui.prefs().size, r);
             let (w, h) = app.size();
-            SetWindowPos(hwnd, null_mut(), (r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            let (x, y) = place.unwrap_or(((r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2));
+            let (x, y) = keep_inside(x, y, w, h, r);
+            SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             app.render(hwnd);
             APP.with(|a| *a.borrow_mut() = Some(app));
             update_title(hwnd);
@@ -341,15 +357,135 @@ mod win {
         p.is_file().then_some(p)
     }
 
-    /// Existe seulement le temps d'une mise à jour.
+    /// Les 50 derniers calculs. Sans « Garder l'historique », il existe seulement le temps d'une mise à jour.
     fn history_file() -> Option<PathBuf> {
         Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Calco").join("historique.txt"))
     }
-    fn save_history(ui: &Ui) {
-        let text = ui.export_history();
+    /// Le fichier est remplacé d'un coup : une coupure laisse l'ancien ou le nouveau, jamais une moitié.
+    fn write_history(text: &str) {
         if let Some(f) = history_file().filter(|_| !text.is_empty()) {
+            let new = f.with_extension("nouveau");
             let _ = f.parent().map(std::fs::create_dir_all);
-            let _ = std::fs::write(f, text);
+            if std::fs::write(&new, text).is_err() || std::fs::rename(&new, f).is_err() {
+                let _ = std::fs::remove_file(new);
+            }
+        }
+    }
+    /// Ajoute un calcul en tête. Deux fenêtres ouvertes gardent ainsi chacune les leurs.
+    fn record(line: &str) {
+        let old = history_file().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
+        let text = std::iter::once(line).chain(old.split_inclusive('\n').take(HISTORY_MAX - 1)).collect::<String>();
+        write_history(&text);
+    }
+    fn forget_history() {
+        if let Some(f) = history_file() {
+            let _ = std::fs::remove_file(f);
+        }
+    }
+
+    /// Dernière place de la fenêtre. Les nombres négatifs existent : un écran peut être à gauche du premier.
+    fn saved_place() -> Option<(i32, i32)> {
+        const NONE: u32 = i32::MIN as u32;
+        let (x, y) = (reg_get("X", NONE), reg_get("Y", NONE));
+        (x != NONE && y != NONE).then_some((x as i32, y as i32)).filter(|(x, y)| x.abs() < 100_000 && y.abs() < 100_000)
+    }
+    unsafe fn save_place(hwnd: HWND) {
+        unsafe {
+            let mut r: RECT = zeroed();
+            if IsIconic(hwnd) == 0 && GetWindowRect(hwnd, &mut r) != 0 {
+                reg_set("X", r.left as u32);
+                reg_set("Y", r.top as u32);
+            }
+        }
+    }
+    unsafe fn work_area(hwnd: HWND) -> RECT {
+        unsafe {
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+            mi.rcWork
+        }
+    }
+    fn keep_inside(x: i32, y: i32, w: i32, h: i32, r: RECT) -> (i32, i32) {
+        (x.min(r.right - w).max(r.left), y.min(r.bottom - h).max(r.top))
+    }
+    fn wanted_scale(dpi: u32, percent: u32, work: RECT) -> f32 {
+        fit_scale(dpi as f32 / 96.0 * percent as f32 / 100.0, work)
+    }
+
+    /// Applique la taille des réglages. Le point sous la souris ne bouge pas : un bouton reste sous le doigt.
+    unsafe fn resize(hwnd: HWND) {
+        unsafe {
+            let (dpi, work) = (GetDpiForWindow(hwnd).max(96), work_area(hwnd));
+            let (mut r, mut m): (RECT, POINT) = (zeroed(), zeroed());
+            GetWindowRect(hwnd, &mut r);
+            GetCursorPos(&mut m);
+            let new = with(|a| {
+                a.scale = wanted_scale(dpi, a.ui.prefs().size, work);
+                // L'écran n'a pas plus de place : le réglage s'arrête là.
+                a.ui.set_size((a.scale * 9600.0 / dpi as f32).round() as u32);
+                a.ui.mark_all();
+                save_prefs(a.ui.prefs());
+                a.size()
+            });
+            let Some((w, h)) = new else { return };
+            let over = m.x >= r.left && m.x < r.right && m.y >= r.top && m.y < r.bottom;
+            let (cx, cy) = if over { (m.x, m.y) } else { ((r.left + r.right) / 2, (r.top + r.bottom) / 2) };
+            let k = w as f32 / (r.right - r.left).max(1) as f32;
+            let at = |c: i32, a: i32| c - ((c - a) as f32 * k).round() as i32;
+            let (x, y) = keep_inside(at(cx, r.left), at(cy, r.top), w, h, work);
+            SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            with(|a| {
+                a.render(hwnd);
+                a.wake(hwnd);
+            });
+        }
+    }
+
+    /// Bord ou coin sous la souris, pour changer la taille.
+    unsafe fn border(hwnd: HWND, lp: LPARAM) -> Option<u32> {
+        let mut r: RECT = unsafe { zeroed() };
+        unsafe { GetWindowRect(hwnd, &mut r) };
+        let (x, y) = ((lp as i16) as i32, ((lp >> 16) as i16) as i32);
+        let s = with(|a| a.scale)?;
+        let near = |d: i32, m: f32| d >= 0 && (d as f32) < (m * s).max(m);
+        let (l, t, rr, b) = (x - r.left, y - r.top, r.right - 1 - x, r.bottom - 1 - y);
+        let corner = |a: i32, b: i32| near(a, 14.0) && near(b, 14.0) && (near(a, 6.0) || near(b, 6.0));
+        Some(match () {
+            _ if corner(l, b) => HTBOTTOMLEFT,
+            _ if corner(rr, b) => HTBOTTOMRIGHT,
+            _ if corner(l, t) => HTTOPLEFT,
+            _ if corner(rr, t) => HTTOPRIGHT,
+            _ if near(l, 5.0) => HTLEFT,
+            _ if near(rr, 5.0) => HTRIGHT,
+            _ if near(b, 5.0) => HTBOTTOM,
+            _ if near(t, 4.0) => HTTOP,
+            _ => return None,
+        })
+    }
+    /// Garde les proportions pendant que la souris tire un bord.
+    unsafe fn keep_shape(hwnd: HWND, edge: u32, r: &mut RECT) {
+        let (dpi, work) = unsafe { (GetDpiForWindow(hwnd).max(96) as f32 / 96.0, work_area(hwnd)) };
+        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
+        let by_height = h * W / H;
+        let w = match edge {
+            WMSZ_LEFT | WMSZ_RIGHT => w,
+            WMSZ_TOP | WMSZ_BOTTOM => by_height,
+            _ => w.max(by_height),
+        };
+        let (min, max) = (SIZES.0 as f32 / 100.0 * dpi, fit_scale(SIZES.1 as f32 / 100.0 * dpi, work));
+        let s = (w.max(1.0) / W).clamp(min.min(max), max);
+        let w = (W * s).round();
+        let h = (H * (w / W)).round() as i32;
+        if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+            r.left = r.right - w as i32;
+        } else {
+            r.right = r.left + w as i32;
+        }
+        if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+            r.top = r.bottom - h;
+        } else {
+            r.bottom = r.top + h;
         }
     }
 
@@ -408,6 +544,8 @@ mod win {
             rad: reg_get("Radians", d.rad as u32) != 0,
             convert: reg_get("Conversion", d.convert),
             // Le registre de Windows fait foi : un autre programme peut avoir repris la touche.
+            keep: reg_get("Garder", d.keep as u32) != 0,
+            size: reg_get("Taille", d.size),
             calc_key: std::env::current_exe().is_ok_and(|e| touche::is_on(&e)),
         }
     }
@@ -422,6 +560,8 @@ mod win {
             ("Fonctions", p.science as u32),
             ("Radians", p.rad as u32),
             ("Conversion", p.convert),
+            ("Garder", p.keep as u32),
+            ("Taille", p.size),
         ] {
             reg_set(name, v);
         }
@@ -582,10 +722,21 @@ mod win {
                     }
                 }
                 Effect::Save => {
-                    if let Some(p) = with(|a| a.ui.prefs()) {
-                        save_prefs(p);
+                    let Some((p, all)) = with(|a| (a.ui.prefs(), a.ui.export_history())) else { return };
+                    save_prefs(p);
+                    if !p.keep {
+                        forget_history();
+                    } else if history_file().is_some_and(|f| !f.exists()) {
+                        write_history(&all);
                     }
                 }
+                Effect::Record => {
+                    if let Some(Some(l)) = with(|a| a.ui.last_record().filter(|_| a.ui.prefs().keep)) {
+                        record(&l);
+                    }
+                }
+                Effect::Forget => forget_history(),
+                Effect::Resize => resize(hwnd),
                 Effect::Rates => {
                     if let Some(p) = with(|a| a.ui.prefs()) {
                         save_prefs(p);
@@ -700,6 +851,9 @@ mod win {
         });
     }
 
+    fn down(key: u16) -> bool {
+        unsafe { GetKeyState(key as i32) < 0 }
+    }
     fn point(lp: LPARAM) -> (f32, f32) {
         let s = with(|a| a.scale).unwrap_or(1.0);
         ((lp as i16) as f32 / s, ((lp >> 16) as i16) as f32 / s)
@@ -722,7 +876,10 @@ mod win {
                     with(|a| read_news(a, hwnd));
                 }
                 WM_SAVE_AND_CLOSE => {
-                    with(|a| save_history(&a.ui));
+                    // Avec « Garder l'historique », le fichier est déjà à jour.
+                    if let Some(Some(t)) = with(|a| (!a.ui.prefs().keep).then(|| a.ui.export_history())) {
+                        write_history(&t);
+                    }
                     DestroyWindow(hwnd);
                 }
                 WM_SETTINGCHANGE => {
@@ -778,10 +935,36 @@ mod win {
                     act(hwnd, |u| u.pointer_up(x, y));
                 }
                 WM_MOUSEWHEEL => {
-                    scroll(hwnd, ((wp >> 16) as i16) as f32 / 120.0);
+                    let notches = ((wp >> 16) as i16) as f32 / 120.0;
+                    if wp as u32 & CTRL_HELD != 0 {
+                        act(hwnd, |u| u.act(if notches > 0.0 { Act::Larger } else { Act::Smaller }));
+                    } else {
+                        scroll(hwnd, notches);
+                    }
+                }
+                WM_NCHITTEST => return border(hwnd, lp).unwrap_or(HTCLIENT) as LRESULT,
+                WM_SIZING => {
+                    with(|a| a.sizing = true);
+                    keep_shape(hwnd, wp as u32, &mut *(lp as *mut RECT));
+                    return 1;
+                }
+                WM_EXITSIZEMOVE => {
+                    let dpi = GetDpiForWindow(hwnd).max(96) as f32;
+                    with(|a| {
+                        if std::mem::take(&mut a.sizing) {
+                            a.ui.set_size((a.scale * 9600.0 / dpi).round() as u32);
+                            save_prefs(a.ui.prefs());
+                            a.wake(hwnd);
+                        }
+                    });
+                    save_place(hwnd);
                 }
                 WM_CHAR => {
                     let c = char::from_u32(wp as u32).unwrap_or('\0');
+                    // Ctrl + 0 n'écrit pas un zéro. AltGr compte comme Ctrl + Alt et écrit normalement.
+                    if c >= ' ' && down(VK_CONTROL) && !down(VK_MENU) {
+                        return 0;
+                    }
                     match c {
                         '\r' | '\n' | '=' => act(hwnd, |u| u.act(Act::Equals)),
                         '\u{8}' => act(hwnd, |u| u.act(Act::Back)),
@@ -800,15 +983,19 @@ mod win {
                         'f' | 'F' => act(hwnd, |u| u.act(Act::Science)),
                         't' | 'T' => act(hwnd, |u| u.act(Act::Themes)),
                         's' | 'S' => act(hwnd, |u| u.act(Act::Settings)),
-                        'h' | 'H' => act(hwnd, |u| u.act(Act::History)),
                         c => {
-                            if let Some(k) = map_char(c) {
+                            if let Some(Some(a)) = with(|a| a.ui.letter(c)) {
+                                act(hwnd, |u| u.act(a));
+                            } else if let Some(k) = map_char(c) {
                                 act(hwnd, |u| u.act(Act::Ch(k)));
                             }
                         }
                     }
                 }
                 WM_KEYDOWN => match wp as u16 {
+                    VK_ADD | VK_OEM_PLUS if down(VK_CONTROL) => act(hwnd, |u| u.act(Act::Larger)),
+                    VK_SUBTRACT | VK_OEM_MINUS if down(VK_CONTROL) => act(hwnd, |u| u.act(Act::Smaller)),
+                    VK_0 | VK_NUMPAD0 if down(VK_CONTROL) => act(hwnd, |u| u.act(Act::NormalSize)),
                     VK_DELETE => act(hwnd, |u| u.act(Act::Delete)),
                     VK_F1 => act(hwnd, |u| u.act(Act::Help)),
                     VK_LEFT => act(hwnd, |u| u.act(Act::Left)),
@@ -834,24 +1021,29 @@ mod win {
                             a.sleep(hwnd);
                         } else {
                             a.ui.mark_all();
+                            if a.sizing {
+                                a.scale = (lp as u32 & 0xffff) as f32 / W;
+                                a.render(hwnd);
+                            }
                             a.wake(hwnd);
                         }
                     });
                 }
                 WM_DPICHANGED => {
                     let r = &*(lp as *const RECT);
-                    let mut mi: MONITORINFO = zeroed();
-                    mi.cbSize = size_of::<MONITORINFO>() as u32;
-                    GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
                     SetWindowPos(hwnd, null_mut(), r.left, r.top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
+                    let work = work_area(hwnd);
                     with(|a| {
-                        a.scale = fit_scale((wp & 0xffff) as f32 / 96.0, mi.rcWork);
+                        a.scale = wanted_scale((wp & 0xffff) as u32, a.ui.prefs().size, work);
                         a.ui.mark_all();
                         a.render(hwnd);
                         a.wake(hwnd);
                     });
                 }
-                WM_DESTROY => PostQuitMessage(0),
+                WM_DESTROY => {
+                    save_place(hwnd);
+                    PostQuitMessage(0);
+                }
                 _ => return DefWindowProcW(hwnd, msg, wp, lp),
             }
             0

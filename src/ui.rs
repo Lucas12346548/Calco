@@ -76,6 +76,12 @@ pub enum Act {
     Reopen,
     Help,
     CalcKey,
+    /// Garder l'historique après la fermeture.
+    Keep,
+    Smaller,
+    Larger,
+    /// Retour à la taille de base.
+    NormalSize,
     History,
     Themes,
     Theme(usize),
@@ -115,6 +121,12 @@ pub enum Effect {
     Rates,
     /// La touche Calculatrice du clavier ouvre Calco, ou non.
     CalcKey(bool),
+    /// L'historique vient de changer.
+    Record,
+    /// L'historique vient d'être effacé.
+    Forget,
+    /// Garder les réglages et changer la taille de la fenêtre.
+    Resize,
     Pin(bool),
     Minimize,
     Close,
@@ -149,11 +161,18 @@ pub struct Prefs {
     pub convert: u32,
     /// La touche Calculatrice du clavier ouvre Calco.
     pub calc_key: bool,
+    /// L'historique reste après la fermeture.
+    pub keep: bool,
+    /// Taille de la fenêtre, en pour cent.
+    pub size: u32,
 }
+
+/// Tailles permises, en pour cent.
+pub const SIZES: (u32, u32) = (70, 300);
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true, science: false, rad: false, convert: 0x01_03_07, calc_key: false }
+        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true, science: false, rad: false, convert: 0x01_03_07, calc_key: false, keep: true, size: 100 }
     }
 }
 
@@ -551,7 +570,7 @@ impl Ui {
     /// Reprend les réglages gardés, sans animation. Un numéro inconnu redevient le thème de base.
     pub fn set_prefs(&mut self, p: Prefs, system_light: bool) {
         let ok = |i: usize, d: usize| if i < COUNT { i } else { d };
-        self.prefs = Prefs { theme: ok(p.theme, 0), dark: ok(p.dark, DEFAULT_DARK), light: ok(p.light, DEFAULT_LIGHT), ..p };
+        self.prefs = Prefs { theme: ok(p.theme, 0), dark: ok(p.dark, DEFAULT_DARK), light: ok(p.light, DEFAULT_LIGHT), size: p.size.clamp(SIZES.0, SIZES.1), ..p };
         self.system_light = system_light;
         self.to = self.wanted();
         self.from = THEMES[self.to];
@@ -564,6 +583,11 @@ impl Ui {
         self.conv.set_code(self.prefs.convert);
         self.prefs.convert = self.conv.code();
         self.mark_all();
+    }
+    /// La fenêtre a pris cette taille : avec la souris, ou parce que l'écran n'a pas plus de place.
+    pub fn set_size(&mut self, percent: u32) {
+        self.prefs.size = percent.clamp(SIZES.0, SIZES.1);
+        self.mark_panel();
     }
     /// Windows vient de passer en clair ou en sombre.
     pub fn set_system_light(&mut self, light: bool) {
@@ -659,7 +683,11 @@ impl Ui {
         [176.0, 9.0, 82.0, 28.0]
     }
 
-    /// Historique au format texte, pour le garder pendant une mise à jour.
+    /// Dernier calcul, sur une ligne.
+    pub fn last_record(&self) -> Option<String> {
+        self.history.first().map(|(t, v)| format!("{}\t{t}\n", engine::store(*v)))
+    }
+    /// Historique au format texte.
     pub fn export_history(&self) -> String {
         self.history.iter().map(|(t, v)| format!("{}\t{t}\n", engine::store(*v))).collect()
     }
@@ -836,6 +864,15 @@ impl Ui {
             Act::Clear
         })
     }
+    /// Touches du clavier qui changent de sens pendant un calcul d'heures : H et « : » écrivent « h ».
+    pub fn letter(&self, c: char) -> Option<Act> {
+        let typing = self.ed.hours && !self.panel_open;
+        match c {
+            'h' | 'H' if !typing => Some(Act::History),
+            'h' | 'H' | ':' if typing => Some(Act::Ch(',')),
+            _ => None,
+        }
+    }
     /// Une liste est ouverte : les touches Début et Fin la font défiler.
     pub fn has_list(&self) -> bool {
         self.notes_open() || self.panel_open
@@ -919,6 +956,21 @@ impl Ui {
             self.mark(r);
         }
         match a {
+            Act::Keep => {
+                self.prefs.keep = !self.prefs.keep;
+                self.mark_panel();
+                return Effect::Save;
+            }
+            Act::Smaller | Act::Larger | Act::NormalSize => {
+                // Par pas de dix, en retombant sur un compte rond.
+                let n = self.prefs.size;
+                self.set_size(match a {
+                    Act::Smaller => n.saturating_sub(1) / 10 * 10,
+                    Act::Larger => n / 10 * 10 + 10,
+                    _ => 100,
+                });
+                return Effect::Resize;
+            }
             Act::Inverse => self.ed.inverse(),
             Act::Caret => return Effect::None,
             Act::Left | Act::Reopen if self.ed.done => self.step(true),
@@ -970,6 +1022,7 @@ impl Ui {
                 if !self.ed.done {
                     self.refresh();
                 }
+                self.sync_hours();
                 self.mark(DISPLAY);
                 return if self.conv.open { self.conv_effect() } else { Effect::None };
             }
@@ -982,7 +1035,7 @@ impl Ui {
             Act::Unit(i) => {
                 if let Panel::Units(s) = self.kind {
                     // La même unité des deux côtés n'a pas de sens : les deux s'échangent.
-                    if self.conv.unit[1 - s] == i {
+                    if self.conv.unit[1 - s] == i && self.conv.kind != crate::units::HOURS {
                         self.conv.unit.swap(0, 1);
                     }
                     self.conv.unit[s] = i;
@@ -991,12 +1044,13 @@ impl Ui {
             }
             Act::Swap => {
                 self.conv.unit.swap(0, 1);
+                self.sync_hours();
                 self.mark(DISPLAY);
                 self.prefs.convert = self.conv.code();
                 return Effect::Save;
             }
             Act::Ch(c) => {
-                self.ed.push(c);
+                self.ed.push(if c == ',' && self.ed.hours { 'h' } else { c });
             }
             Act::Paren => self.ed.paren(),
             Act::Sign => self.ed.sign(),
@@ -1009,10 +1063,7 @@ impl Ui {
                 self.ed.clear();
                 self.caret = false;
             }
-            Act::Equals => {
-                self.equals();
-                return Effect::None;
-            }
+            Act::Equals => return if self.equals() { Effect::Record } else { Effect::None },
             Act::Item(i) => {
                 if let Some(&(_, v)) = self.history.get(i) {
                     self.ed.recall(v);
@@ -1094,7 +1145,7 @@ impl Ui {
                 self.scroll = 0.0;
                 self.pointer_leave();
                 self.mark_panel();
-                return Effect::None;
+                return Effect::Forget;
             }
             Act::Pin => {
                 self.pinned = !self.pinned;
@@ -1151,19 +1202,21 @@ impl Ui {
     }
     fn converter_changed(&mut self) -> Effect {
         self.prefs.convert = self.conv.code();
+        self.sync_hours();
         self.close();
         self.mark(DISPLAY);
         self.conv_effect()
     }
 
-    fn equals(&mut self) {
+    /// Vrai si un calcul est entré dans l'historique.
+    fn equals(&mut self) -> bool {
         self.mark(DISPLAY);
         if self.panel_open && self.kind == Panel::History {
             self.mark_panel();
         }
         match self.ed.equals() {
             Ok(Some((text, v))) => {
-                self.main = engine::format(v);
+                self.main = self.ed.text();
                 self.top = text.clone();
                 self.caret = false;
                 self.note.clear();
@@ -1174,17 +1227,19 @@ impl Ui {
                 self.slide = 1.0;
                 self.history.insert(0, (text, v));
                 self.history.truncate(HISTORY_MAX);
+                return true;
             }
             Ok(None) => {}
             Err(e) => self.fail(e),
         }
+        false
     }
 
     fn refresh(&mut self) {
         self.mark(DISPLAY);
         self.error = false;
         self.settle = 1.0;
-        let main = if self.ed.expr.is_empty() { "0".into() } else { engine::pretty(&self.ed.expr, self.ed.ans) };
+        let main = if self.ed.expr.is_empty() { "0".into() } else { self.ed.text() };
         if main != self.main {
             self.before = std::mem::replace(&mut self.main, main);
             // Un ajout ou un effacement glisse. Un nouveau calcul s'affiche d'un coup.
@@ -1192,7 +1247,7 @@ impl Ui {
             self.slide = if near && self.before != "0" { 0.0 } else { 1.0 };
         }
         self.top.clear();
-        let note = self.ed.preview().map(engine::format).unwrap_or_default();
+        let note = self.ed.preview().map(|v| engine::show(v, self.ed.hours)).unwrap_or_default();
         if self.note.is_empty() {
             self.note_t = 0.0;
         }
@@ -1203,7 +1258,8 @@ impl Ui {
     pub fn clipboard_text(&self) -> Result<String, engine::Error> {
         if self.conv.open {
             // Sans taux de change, il n'y a rien à copier.
-            return self.converted()?.map(engine::plain).ok_or(engine::Error::Syntax);
+            let hours = self.conv.in_time(1);
+            return self.converted()?.map(|v| if hours { engine::format_time(v) } else { engine::plain(v) }).ok_or(engine::Error::Syntax);
         }
         if self.ed.expr.is_empty() {
             return Ok("0".into());
@@ -1392,7 +1448,7 @@ impl Ui {
                 let delay = (cy - 206.0) / 330.0 * 0.22 + cx / W * 0.1;
                 let seen = ease((self.intro - delay) / 0.23);
                 let seen = if k.sci { seen * self.sci } else { seen };
-                let on = k.act == Act::Science && self.prefs.science || k.act == Act::Angle && self.ed.rad;
+                let on = k.act == Act::Science && self.prefs.science || k.act == Act::Angle && self.ed.rad || k.act == Act::Ch(',') && self.ed.hours;
                 draw_key(c, p, k, wave, seen, on);
             }
         }
@@ -1425,7 +1481,7 @@ impl Ui {
     /// Décalage vers la droite pour garder le curseur visible dans un long calcul, et sa distance au bord gauche du texte.
     fn caret_shift(&self, fonts: &Fonts, size: f32) -> (f32, f32) {
         let (x0, x1, ..) = self.zone();
-        let (t, at) = engine::pretty_at(&self.ed.expr, self.ed.ans, self.ed.cur);
+        let (t, at) = self.ed.text_at(self.ed.cur);
         let (w, caret) = (fonts.measure(&t, size, Regular), fonts.measure(&t[..at], size, Regular));
         ((w - caret - (x1 - x0 - 18.0)).clamp(0.0, (w - (x1 - x0)).max(0.0)), caret)
     }
@@ -1444,7 +1500,7 @@ impl Ui {
         let shift = if self.caret_on() { self.caret_shift(&fonts, size).0 } else { 0.0 };
         let left = x1 + shift - fonts.measure(&self.main, size, Regular);
         let far = |i: usize| {
-            let (t, at) = engine::pretty_at(&self.ed.expr, self.ed.ans, i);
+            let (t, at) = self.ed.text_at(i);
             (left + fonts.measure(&t[..at], size, Regular) - x).abs()
         };
         let best = (0..=self.ed.expr.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0);
@@ -1696,7 +1752,7 @@ impl Ui {
                 c.rrect(8.0, iy + 1.0, W - 16.0, ITEM_H - 2.0, 11.0, p.key_op, 0.6);
             }
             let room = W - 2.0 * PAD - 16.0;
-            let (rx, val) = (W - PAD - 8.0, engine::format(*v));
+            let (rx, val) = (W - PAD - 8.0, engine::show(*v, text.contains('h')));
             c.text_right(&shorten(c, text, 14.0, room), rx, iy + 22.0, 14.0, Regular, p.dim, 1.0);
             let vs = 24.0 * (room / c.measure(&val, 24.0, Regular)).min(1.0);
             c.text_right(&val, rx, iy + 49.0, vs, Regular, p.text, 1.0);
@@ -1861,7 +1917,7 @@ fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32, on: bool
     c.opacity = seen;
     let (cx, cy) = (x + w / 2.0, y + h / 2.0);
     let (fill, ink) = match k.style {
-        Style::Digit => (p.key, p.text),
+        Style::Digit => (p.key, if on { p.accent } else { p.text }),
         Style::Op => (p.key_op, p.op_ink),
         Style::Equals => (p.accent, p.accent_ink),
         Style::Clear => (p.key_op, p.danger),
@@ -1940,6 +1996,7 @@ fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32, on: bool
         Act::Ch('g') => label(c, "log", 15.0, Medium),
         Act::Ch('!') => label(c, "n!", 15.0, Medium),
         Act::Ch('e') => label(c, "e", 17.0, Medium),
+        Act::Ch(',') if on => label(c, "h", 23.0, Medium),
         Act::Inverse => label(c, "1/x", 15.0, Medium),
         Act::Science => label(c, "f(x)", 16.0, Medium),
         Act::Angle => label(c, if on { "Rad" } else { "Deg" }, 15.0, Medium),
