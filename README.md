@@ -201,7 +201,7 @@ Calco 1.6.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de 
 | --- | --- |
 | Au repos, après 40 calculs | 1,3 Mo |
 | Convertisseur ou fonctions scientifiques ouverts | 1,3 Mo |
-| Plein écran, au repos | 1,4 Mo |
+| Plein écran, au repos | 1,5 Mo |
 | Aide ouverte | 1,4 Mo |
 | Pendant l'ouverture d'un panneau, un instant | 2 Mo |
 
