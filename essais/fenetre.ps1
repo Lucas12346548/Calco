@@ -10,8 +10,8 @@ function Forme($x, $y, $l, $t) { [void][Mes]::MoveWindow($h, $x, $y, $l, $t, $tr
 # Même calcul que Calco : où est chaque touche dans cette fenêtre ?
 function Plan {
     $r = Nombres; $l = $r[2]; $t = $r[3]
-    $s = [math]::Min($l / 340, $t / 580); if ($s -lt 1) { $s = [math]::Max($s, [math]::Min(1, [math]::Min($l / 340, $t / 490))) }
-    $l /= $s; $t /= $s; $c = if ($l -ge 680) { $l - 340 } else { $l }; $plus = [math]::Max(0, [math]::Min(140, ($t - 580) * 0.35))
+    $s = [math]::Min($l / 340, $t / 580); if ($s -lt 1) { $s = [math]::Max($s, [math]::Min(1.0, [math]::Min($l / 340, $t / 490))) }
+    $l /= $s; $t /= $s; $c = if ($l -ge 680) { $l - 340 } else { $l }; $plus = [math]::Max(0.0, [math]::Min(140.0, ($t - 580) * 0.35))
     @{ s = $s; l = $l; t = $t; c = $c; haut = 252 + $plus; kl = ($c - 52) / 4; kt = ($t - 300 - $plus) / 5 }
 }
 function Frappe($texte) {
