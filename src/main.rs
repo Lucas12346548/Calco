@@ -464,8 +464,9 @@ mod win {
             _ => return None,
         })
     }
-    /// Garde les proportions pendant que la souris tire un bord.
-    unsafe fn keep_shape(hwnd: HWND, edge: u32, r: &mut RECT) {
+    /// Garde les proportions pendant que la souris tire un bord. Renvoie l'échelle, un pour cent entier :
+    /// Calco se rouvre ainsi au pixel près.
+    unsafe fn keep_shape(hwnd: HWND, edge: u32, r: &mut RECT) -> f32 {
         let (dpi, work) = unsafe { (GetDpiForWindow(hwnd).max(96) as f32 / 96.0, work_area(hwnd)) };
         let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
         let by_height = h * W / H;
@@ -474,10 +475,10 @@ mod win {
             HTTOP | HTBOTTOM => by_height,
             _ => w.max(by_height),
         };
-        let (min, max) = (SIZES.0 as f32 / 100.0 * dpi, fit_scale(SIZES.1 as f32 / 100.0 * dpi, work));
-        let s = (w.max(1.0) / W).clamp(min.min(max), max);
-        let w = (W * s).round();
-        let h = (H * (w / W)).round() as i32;
+        let max = (fit_scale(SIZES.1 as f32 / 100.0 * dpi, work) / dpi * 100.0).floor().max(SIZES.0 as f32);
+        let percent = (w.max(1.0) / W / dpi * 100.0).round().clamp(SIZES.0 as f32, max);
+        let s = dpi * percent / 100.0;
+        let (w, h) = ((W * s).round(), (H * s).round() as i32);
         if matches!(edge, HTLEFT | HTTOPLEFT | HTBOTTOMLEFT) {
             r.left = r.right - w as i32;
         } else {
@@ -488,6 +489,7 @@ mod win {
         } else {
             r.bottom = r.top + h;
         }
+        s
     }
 
     fn reg_read(key: &str, name: &str, default: u32) -> u32 {
@@ -905,9 +907,9 @@ mod win {
                         HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => r.bottom += dy,
                         _ => {}
                     }
-                    keep_shape(hwnd, edge, &mut r);
+                    let s = keep_shape(hwnd, edge, &mut r);
                     with(|a| {
-                        a.scale = (r.right - r.left) as f32 / W;
+                        a.scale = s;
                         a.ui.mark_all();
                     });
                     SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
