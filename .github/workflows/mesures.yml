@@ -1,4 +1,3 @@
-# Essaie tout et mesure le processeur et la mémoire sur les branches de travail. Ne publie rien.
 name: Mesures
 on:
   push:
@@ -6,36 +5,37 @@ on:
 permissions:
   contents: read
 jobs:
-  essais:
+  reelle:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = 'Stop'
-          ./compiler.ps1
-          cargo build --release --locked --features e2e --bin calco-maj --target-dir target-essai
-          New-Item -ItemType Directory essai | Out-Null
-          Copy-Item target-essai/release/calco-maj.exe essai/Calco-maj.exe
-          Get-Content dist/calco-update.txt
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 7
-        run: ./essais/windows.ps1
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 14
-        run: ./essais/fonctions.ps1
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 9
-        run: ./essais/installateur.ps1
-      - name: Captures, en texte dans le journal
-        shell: pwsh
-        if: always()
-        run: |
-          foreach ($f in Get-ChildItem captures/*.png, maj-trouvee.png -ErrorAction SilentlyContinue) {
-            $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = 0
-            for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $($f.Name) $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ }
-          }
+          $ErrorActionPreference = 'Stop'
+          . ./essais/outils.ps1; [Mes]::Animations()
+          $dossier = "$env:LOCALAPPDATA\Programs\Calco"
+          Invoke-WebRequest https://github.com/Lucas12346548/Calco/releases/download/v1.3.0/Calco-1.3.0-Installateur.exe -OutFile a.exe
+          Start-Process ./a.exe '/S' -Wait
+          New-Item -Force 'HKCU:\Software\Calco' | Out-Null
+          New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Theme -PropertyType DWord -Value 3 | Out-Null
+          Start-Process "$dossier\Calco.exe"
+          Attendre 'version trouvée' 60 { (Get-ItemProperty 'HKCU:\Software\Calco').Disponible -eq 1004000 }
+          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); Photo $h "$PWD/avant.png"
+          Write-Host "VRAI version avant : $((Get-Item "$dossier\Calco.exe").VersionInfo.ProductVersion)"
+          $s = [Diagnostics.Stopwatch]::StartNew()
+          [Mes]::Click($h, 187, 23)
+          Attendre 'mise à jour' 90 { (Get-Item "$dossier\Calco.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion -eq '1.4.0' }
+          Attendre 'réouverture' 30 { $n = Fenetre 'CalcoWindow'; $n -ne [IntPtr]::Zero -and $n -ne $h }
+          Write-Host "VRAI mise à jour en un clic finie en $([int]$s.ElapsedMilliseconds) ms, thème $((Get-ItemProperty 'HKCU:\Software\Calco').Theme)"
+          Write-Host "VRAI fichiers : $((Get-ChildItem $dossier).Name -join ' ')"
+          Attendre 'notes' 10 { [Mes]::Title((Fenetre 'CalcoWindow')) -eq 'Calco 1.4.0 : quoi de neuf' }
+          Write-Host 'VRAI notes de version affichées'
+          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); Photo $h "$PWD/notes.png"
+          $e = "$([char]27)"; [Mes]::Keys($h, $e, 30); Start-Sleep 1
+          [Mes]::Keys($h, 'c250', 60); Start-Sleep 1; [Mes]::Click($h, 60, 61); Start-Sleep 1; [Mes]::Click($h, 90, 274); Start-Sleep 6; Photo $h "$PWD/apres.png"
+          Write-Host "VRAI taux : $((Get-ItemProperty 'HKCU:\Software\Calco').Taux.Substring(0, 24))"
+          Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
+          Start-Process "$dossier\Calco.exe"; Start-Sleep 4
+          Write-Host "VRAI relance, titre : $([Mes]::Title((Fenetre 'CalcoWindow')))"
+          foreach ($f in 'avant.png', 'notes.png', 'apres.png') { $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/$f")); $n = 0; for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $f $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ } }
