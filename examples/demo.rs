@@ -50,9 +50,34 @@ fn main() {
         frames(&mut ui, if c == '=' { 28 } else { 5 });
     }
     press(&mut ui, 'h');
-    frames(&mut ui, 45);
-    press(&mut ui, 's');
-    frames(&mut ui, 28);
+    frames(&mut ui, 30);
+    ui.escape();
+    ui.escape();
+    // Euros en dollars.
+    ui.set_rates(calco_core::units::Rates::read("2026-12-28 USD=1.0677").unwrap());
+    ui.act(Act::Convert);
+    frames(&mut ui, 14);
+    ui.act(Act::Kinds);
+    frames(&mut ui, 22);
+    ui.act(Act::Kind(0));
+    frames(&mut ui, 10);
+    for c in "250".chars() {
+        press(&mut ui, c);
+        frames(&mut ui, 7);
+    }
+    frames(&mut ui, 24);
+    ui.escape();
+    ui.escape();
+    // Fonctions scientifiques.
+    ui.act(Act::Science);
+    frames(&mut ui, 16);
+    for a in [Act::Ch('s'), Act::Ch('3'), Act::Ch('0'), Act::Equals] {
+        ui.act(a);
+        frames(&mut ui, 8);
+    }
+    frames(&mut ui, 20);
+    ui.act(Act::Science);
+    frames(&mut ui, 10);
     press(&mut ui, 't');
     frames(&mut ui, 18);
     for i in [15, 9, 0] {

@@ -206,6 +206,13 @@ if (-not [Mes]::IsIconic($h)) { throw 'le bouton réduire ne marche pas' }
 [void][Mes]::ShowWindow($h, 9); Start-Sleep -Milliseconds 500
 Clic 313 23; if (-not $p.WaitForExit(5000)) { throw 'la croix ne ferme pas' }
 
+# Mémoire pendant les animations : Calco garde une image de sa fenêtre le temps du mouvement.
+Lancer; Start-Sleep 1; $pic = 0
+foreach ($i in 1..12) { foreach ($t in 't', 'c', 'f', 'h', $echap, '7', '+') { Touches $t }; $pic = [math]::Max($pic, (Ram $p.Id)) }
+Touches "$echap$echap$echap"; Start-Sleep 2
+Write-Host "RAM pendant les animations : $pic Mo, puis $(Ram $p.Id) Mo au repos."
+Quitter
+
 # Stabilité : deux minutes d'actions au hasard, puis Calco doit être vivant, juste et sans fuite.
 Lancer; Start-Sleep 2
 $g0 = [Mes]::Gdi($p.Handle); $m0 = $p.PrivateMemorySize64; $h0 = $p.HandleCount

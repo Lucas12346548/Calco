@@ -13,7 +13,7 @@
 
 <p align="center"><a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-ff9150?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
+<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#convertir">Convertir</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
 
 <p align="center"><img src="images/demo.gif" width="340" alt="Calco calcule un prix, enlève 10 % et ouvre l'historique"></p>
 
@@ -34,13 +34,16 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier.
 
 1. Résultat en direct pendant la frappe.
 2. Priorités et parenthèses, avec tout le calcul à l'écran.
-3. Racine, carré, puissance, pi et pourcentages.
-4. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
-5. Historique des 50 derniers calculs.
-6. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
-7. Fenêtre épinglée au dessus des autres.
-8. Copier et coller un calcul entier.
-9. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
+3. Racine, carré, puissance, pi et pourcentages, plus douze fonctions scientifiques.
+4. Convertisseur : douze monnaies et huit types d'unités.
+5. Correction au milieu du calcul, annuler et refaire.
+6. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
+7. Historique des 50 derniers calculs.
+8. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
+9. Fenêtre épinglée au dessus des autres.
+10. Copier et coller un calcul entier.
+11. Une aide dans les paramètres, et le nom de chaque bouton sous la souris.
+12. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![Calco pendant la frappe, après le résultat, avec l'historique et avec les paramètres](images/ecrans.png)
 
@@ -72,16 +75,34 @@ Pour vérifier le fichier, compare le résultat de `Get-FileHash` avec l'emprein
 
 La touche `( )` ouvre ou ferme la parenthèse selon le calcul. Une parenthèse oubliée à la fin se ferme toute seule.
 
+**Corriger** : clique sur le chiffre à changer, ou utilise les flèches gauche et droite. Ctrl + Z annule. Après la touche C, un bouton Annuler rend le calcul. Après `=`, clique sur le petit calcul au dessus du résultat pour le reprendre.
+
+**Fonctions scientifiques** : la touche `f(x)` les montre. Appuie sur sin, tape 30, le résultat est 0,5. La touche Deg passe les angles en radians.
+
 Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pour reprendre son résultat. L'historique s'efface quand tu fermes Calco.
+
+## Convertir
+
+![Le convertisseur, les fonctions scientifiques et l'aide](images/fonctions.png)
+
+1. Clique sur les deux flèches en haut, ou appuie sur C.
+2. Choisis le type en haut à gauche : argent, longueur, poids, température, données, temps, vitesse, surface ou volume.
+3. Tape ton nombre, ou un calcul entier. Le résultat arrive tout seul.
+
+Clique sur une unité pour la changer. Les flèches à droite échangent les deux.
+
+Les taux de change sont ceux de la [Banque centrale européenne](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html). Elle les publie une fois par jour ouvré, à titre d'information : ta banque applique le sien. Calco affiche leur date et garde les derniers pour marcher sans Internet.
 
 ## Paramètres
 
 Clique sur l'engrenage à côté de l'épingle, ou appuie sur S. Échap ferme le panneau.
 
-1. Thème.
-2. Suivre Windows : un thème le jour, un autre la nuit.
-3. Animations.
-4. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
+1. Comment utiliser Calco : toutes les explications.
+2. Thème.
+3. Suivre Windows : un thème le jour, un autre la nuit.
+4. Animations.
+5. Touche Calculatrice : la touche du clavier ouvre Calco à la place de la calculatrice de Windows. Si Calco est déjà ouvert, elle le ramène devant. Coupée au départ.
+6. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
 
 ## Thèmes
 
@@ -96,15 +117,22 @@ Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix. Av
 | Touche | Effet |
 | --- | --- |
 | Entrée ou `=` | calculer |
-| Échap ou Suppr | tout effacer |
+| Échap | fermer ce qui est ouvert, puis tout effacer |
+| Suppr | effacer après le curseur, ou tout si le curseur est à la fin |
+| Flèches gauche et droite, Début, Fin | déplacer le curseur |
+| Ctrl + Z, Ctrl + Y | annuler, refaire |
 | Retour arrière | effacer le dernier caractère |
 | F9 | changer le signe |
 | R | racine |
 | P | pi |
 | `^` puis un chiffre | puissance |
+| `!` | factorielle |
+| C | convertir |
+| F | fonctions scientifiques |
 | H | historique |
 | T | thèmes |
 | S | paramètres |
+| F1 | aide |
 | Ctrl + C | copier le résultat |
 | Ctrl + V | coller un calcul |
 
@@ -146,7 +174,7 @@ Calco dort tant que tu ne touches à rien : aucun minuteur ne tourne. Quand une 
 
 La recherche de mise à jour tourne dans un petit programme à part, qui se ferme tout de suite.
 
-Avant chaque publication, GitHub installe Calco sur un vrai Windows, lance 40 calculs et mesure la RAM avec le même chiffre que le Gestionnaire des tâches. Si Calco dépasse 5 Mo, la version n'est pas publiée. Les mesures sont dans l'[onglet Actions](https://github.com/Lucas12346548/Calco/actions/workflows/publier.yml).
+Avant chaque publication, GitHub installe Calco sur un vrai Windows, lance 40 calculs et mesure la RAM avec le même chiffre que le Gestionnaire des tâches. Il ouvre aussi chaque écran, convertisseur et aide compris. Si Calco dépasse 2 Mo, la version n'est pas publiée. Les mesures sont dans l'[onglet Actions](https://github.com/Lucas12346548/Calco/actions/workflows/publier.yml).
 
 ## Antivirus
 
@@ -156,12 +184,12 @@ Calco est récent et pas signé. Un antivirus, Windows Defender compris, peut do
 
 1. Tes calculs restent sur ton PC. Ils sont écrits sur le disque seulement pendant une mise à jour, le temps de rouvrir Calco, puis effacés. Calco garde tes réglages et la date de sa dernière recherche de mise à jour.
 2. Calco n'envoie aucune statistique.
-3. Calco contacte seulement GitHub, pour les mises à jour. La version sans installation ne contacte personne.
+3. Calco contacte GitHub, pour les mises à jour, et la Banque centrale européenne, seulement quand tu ouvres la conversion d'argent. Ton montant reste sur ton PC. La version sans installation ne contacte personne et n'a pas les taux de change.
 
 ## Questions
 
 **Comment ne jamais aller sur Internet ?**
-Coupe "Mises à jour automatiques" dans les paramètres, ou prends la version `sans-installation.exe`.
+Coupe "Mises à jour automatiques" dans les paramètres et laisse la conversion d'argent fermée, ou prends la version `sans-installation.exe`.
 
 **Pourquoi mon résultat contient un E ?**
 C'est l'écriture des très grands ou très petits nombres. `1,5E20` veut dire 1,5 × 10 puissance 20.
@@ -185,7 +213,7 @@ Les fichiers arrivent dans `dist`. Pour le programme seul, `cargo build --releas
 2. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`, rangés par catégorie. Calco, la page de la version et Discord lisent ce fichier. Un test refuse une note mal écrite ou absente.
 3. Envoie les changements sur la branche `main`.
 
-GitHub compile, essaie l'installation, la RAM et la mise à jour sur Windows, publie la version, puis l'annonce sur Discord. Si un essai échoue, rien ne sort. Une version déjà publiée n'est pas remplacée.
+GitHub compile, essaie chaque fonction, l'installation, la RAM et la mise à jour sur Windows, publie la version, puis l'annonce sur Discord. Si un essai échoue, rien ne sort. Une version déjà publiée n'est pas remplacée.
 
 L'annonce utilise le secret `DISCORD_WEBHOOK` et la variable `DISCORD_ID` du dépôt.
 

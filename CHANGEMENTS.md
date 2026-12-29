@@ -7,11 +7,19 @@ Pour ajouter une version, écris une partie `## Version X` en haut de la liste. 
 ## Version 1.4.0
 
 ### ✨ Nouveautés
-- **Notes de mise à jour** : après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'affiche une seule fois par version.
-- **Historique des mises à jour** : toutes les versions de Calco se lisent dans les paramètres, même sans Internet.
+- **Convertisseur** : argent, longueurs, poids, températures, données, temps, vitesses, surfaces et volumes. Tape un nombre, le résultat arrive tout seul.
+- **Euro, dollar et dix autres monnaies** : les taux viennent de la Banque centrale européenne. Sans Internet, Calco garde les derniers.
+- **Fonctions scientifiques** : la touche f(x) montre sin, cos, tan, ln, log, factorielle et 1/x, en degrés ou en radians.
+- **Corriger au milieu** : clique dans le calcul, ou utilise les flèches, pour changer un chiffre sans tout effacer.
+- **Annuler** : Ctrl + Z revient en arrière, Ctrl + Y refait. Après la touche C, un bouton Annuler rend le calcul.
+- **Touche Calculatrice du clavier** : elle peut ouvrir Calco. À activer dans les paramètres.
+- **Aide** : les paramètres expliquent comment utiliser chaque fonction. F1 l'ouvre aussi.
+- **Notes de mise à jour** : après une mise à jour, une petite fenêtre montre ce qui a changé, une seule fois. L'historique est dans les paramètres.
 
 ### 🔧 Améliorations
-- **Défilement au clavier** : les flèches, Page précédente, Page suivante, Début et Fin font défiler les panneaux.
+- **Nom des boutons** : garde la souris sur un bouton du haut pour lire son nom et sa touche.
+- **Reprendre un calcul** : clique sur le petit calcul au dessus du résultat pour le modifier.
+- **Défilement au clavier** : les flèches haut et bas, Page précédente, Page suivante, Début et Fin font défiler les panneaux.
 - **Collage plus sûr** : Calco lit les milliers à la française et à l'anglaise, et ignore le texte autour du nombre.
 
 ### 🐛 Corrections de bugs
