@@ -23,22 +23,25 @@ pub(super) struct Converter {
 }
 
 const CHIP: [f32; 4] = [PAD, 47.0, 124.0, 29.0];
-const SWAP: [f32; 4] = [W - PAD - 36.0, 47.0, 36.0, 29.0];
+fn swap(cw: f32) -> [f32; 4] {
+    [cw - PAD - 36.0, 47.0, 36.0, 29.0]
+}
 /// Largeur du bouton d'unité.
 const SIDE: f32 = 112.0;
 const CARD_H: f32 = 54.0;
 /// Cartes de choix, sur deux colonnes.
 const PICK_H: f32 = 50.0;
 
-fn card(i: usize) -> [f32; 4] {
-    [PAD, 81.0 + i as f32 * (CARD_H + 5.0), W - 2.0 * PAD, CARD_H]
+/// `cw` est la largeur du clavier.
+fn card(i: usize, cw: f32) -> [f32; 4] {
+    [PAD, 81.0 + i as f32 * (CARD_H + 5.0), cw - 2.0 * PAD, CARD_H]
 }
 fn side(i: usize) -> [f32; 4] {
-    let [x, y, _, h] = card(i);
+    let [x, y, _, h] = card(i, W);
     [x + 4.0, y + 4.0, SIDE - 8.0, h - 8.0]
 }
-/// Bords du texte tapé.
-pub(super) const VALUE: (f32, f32) = (PAD + SIDE + 8.0, W - PAD - 13.0);
+/// Bord gauche du texte tapé.
+pub(super) const VALUE: f32 = PAD + SIDE + 8.0;
 
 impl Converter {
     pub fn new() -> Self {
@@ -127,7 +130,7 @@ impl Ui {
 
     pub fn set_net(&mut self, n: Net) {
         self.conv.net = n;
-        self.mark(DISPLAY);
+        self.mark(self.display());
     }
     pub fn set_rates(&mut self, r: Rates) {
         self.conv.rates = Some(Box::new(r));
@@ -141,7 +144,8 @@ impl Ui {
     }
 
     pub(super) fn hit_convert(&self, x: f32, y: f32) -> Option<Act> {
-        for (r, a) in [(CHIP, Act::Kinds), (SWAP, Act::Swap), (side(0), Act::Side(0)), (side(1), Act::Side(1)), (card(0), Act::Caret), (card(1), Act::Copy)] {
+        let cw = self.cw();
+        for (r, a) in [(CHIP, Act::Kinds), (swap(cw), Act::Swap), (side(0), Act::Side(0)), (side(1), Act::Side(1)), (card(0, cw), Act::Caret), (card(1, cw), Act::Copy)] {
             if inside(r, x, y) {
                 return Some(a);
             }
@@ -170,7 +174,7 @@ impl Ui {
             let [x, y, w, h] = self.placed(Self::pick(i));
             let (a, d) = self.arrive((i / 2).min(5));
             let y = y + dy + d;
-            if !c.touches([x, y, w, h]) {
+            if !c.touches(grow([x, y, w, h], 3.0)) {
                 continue;
             }
             c.opacity = a;
@@ -205,7 +209,8 @@ impl Ui {
         c.text(KINDS[self.conv.kind].name, x + 12.0, y + 19.5, 14.0, Medium, p.op_ink, 1.0);
         down(c, x + w - 15.0, y + h / 2.0);
 
-        let [sx, sy, sw, sh] = SWAP;
+        let cw = self.cw();
+        let [sx, sy, sw, sh] = swap(cw);
         let sy = sy + dy;
         c.rrect(sx, sy, sw, sh, 10.0, mix(p.key_op, p.glow, glow(Act::Swap)), 1.0);
         draw_glyph(c, Act::Convert, sx + sw / 2.0, sy + sh / 2.0, 1.0, p.op_ink);
@@ -220,7 +225,7 @@ impl Ui {
         }
 
         for i in 0..2 {
-            let [x, y, w, h] = card(i);
+            let [x, y, w, h] = card(i, cw);
             c.rrect(x, y + dy, w, h, 14.0, mix(p.bg_top, p.key, 0.6), 1.0);
             let [x, y, w, h] = side(i);
             let y = y + dy;
@@ -233,7 +238,7 @@ impl Ui {
         }
 
         // Le nombre tapé, avec son curseur.
-        let [_, y, _, h] = card(0);
+        let [_, y, _, h] = card(0, cw);
         let color = if self.ed.expr.is_empty() { mix(p.text, p.dim, 0.35) } else { p.text };
         let mut x = 0.0;
         if self.shake < 1.0 {
@@ -241,8 +246,8 @@ impl Ui {
         }
         self.draw_line(c, p, None, x, y + dy + h / 2.0, color, mix(p.bg_top, p.key, 0.6));
 
-        let [_, y, _, h] = card(1);
-        let (x0, x1) = VALUE;
+        let [_, y, _, h] = card(1, cw);
+        let (x0, x1, ..) = self.zone();
         let (t, big, w, ink) = match self.converted() {
             Ok(Some(v)) => (self.conv.show(v), 27.0, Regular, p.accent),
             Ok(None) => ("…".into(), 27.0, Regular, p.dim),

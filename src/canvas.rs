@@ -77,8 +77,12 @@ pub struct Canvas<'a> {
     pub buf: &'a mut [u32],
     pub w: i32,
     pub h: i32,
+    /// Première ligne gardée dans le tampon, et nombre de lignes : un grand dessin se fait par bandes.
+    band: (i32, i32),
     /// Pixels réels par unité logique.
     pub s: f32,
+    /// Décalage ajouté à tout ce qui est dessiné, en unités logiques.
+    pub at: (f32, f32),
     /// Zone de dessin permise en pixels réels : x0, y0, x1, y1.
     clip: [i32; 4],
     /// Zone à redessiner. Rien n'est écrit en dehors.
@@ -92,12 +96,18 @@ pub struct Canvas<'a> {
 
 impl<'a> Canvas<'a> {
     pub fn new(buf: &'a mut [u32], w: i32, h: i32, s: f32, fonts: &'a Fonts) -> Self {
-        assert!(buf.len() >= (w * h) as usize);
-        Self { buf, w, h, s, clip: [0, 0, w, h], region: [0, 0, w, h], opacity: 1.0, spacing: 0.0, fonts }
+        Self::band(buf, w, h, (0, h), s, fonts)
+    }
+    /// Dessine seulement quelques lignes d'une image de `w` sur `h` : la première, et combien.
+    pub fn band(buf: &'a mut [u32], w: i32, h: i32, band: (i32, i32), s: f32, fonts: &'a Fonts) -> Self {
+        assert!(buf.len() >= (w * band.1) as usize);
+        let all = [0, band.0, w, (band.0 + band.1).min(h)];
+        Self { buf, w, h, band, s, at: (0.0, 0.0), clip: all, region: all, opacity: 1.0, spacing: 0.0, fonts }
     }
 
     pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32) {
         let s = self.s;
+        let (x, y) = (x + self.at.0, y + self.at.1);
         let r = self.region;
         self.clip = [
             ((x * s).round() as i32).max(r[0]),
@@ -107,9 +117,26 @@ impl<'a> Canvas<'a> {
         ];
     }
 
+    /// Resserre la limite en place, et la renvoie pour `restore`.
+    pub fn clip_more(&mut self, x: f32, y: f32, w: f32, h: f32) -> [i32; 4] {
+        let old = self.clip;
+        self.clip(x, y, w, h);
+        let n = self.clip;
+        self.clip = [n[0].max(old[0]), n[1].max(old[1]), n[2].min(old[2]), n[3].min(old[3])];
+        old
+    }
+    pub fn restore(&mut self, clip: [i32; 4]) {
+        self.clip = clip;
+    }
+
     /// Limite le dessin à une zone en unités logiques, arrondie au pixel vers l'extérieur.
     pub fn set_region(&mut self, r: [f32; 4]) {
-        self.region = Self::pixels(r, self.s, self.w, self.h);
+        self.set_pixels(Self::pixels(r, self.s, self.w, self.h));
+    }
+    /// La même limite, déjà en pixels.
+    pub fn set_pixels(&mut self, r: [i32; 4]) {
+        let (top, end) = (self.band.0, self.band.0 + self.band.1);
+        self.region = [r[0], r[1].clamp(top, end), r[2], r[3].clamp(top, end)];
         self.clip = self.region;
     }
     pub fn pixels(r: [f32; 4], s: f32, w: i32, h: i32) -> [i32; 4] {
@@ -123,6 +150,7 @@ impl<'a> Canvas<'a> {
     /// Vrai si ce rectangle touche la zone à redessiner.
     pub fn touches(&self, r: [f32; 4]) -> bool {
         let (s, z) = (self.s, self.region);
+        let r = [r[0] + self.at.0, r[1] + self.at.1, r[2], r[3]];
         (r[0] + r[2]) * s >= z[0] as f32 && r[0] * s <= z[2] as f32 && (r[1] + r[3]) * s >= z[1] as f32 && r[1] * s <= z[3] as f32
     }
     pub fn unclip(&mut self) {
@@ -131,7 +159,7 @@ impl<'a> Canvas<'a> {
 
     #[inline]
     fn blend(&mut self, x: i32, y: i32, color: u32, a: f32) {
-        let i = (y * self.w + x) as usize;
+        let i = ((y - self.band.0) * self.w + x) as usize;
         let d = self.buf[i];
         let a = (a * self.opacity * 256.0) as u32;
         if a >= 255 {
@@ -161,13 +189,15 @@ impl<'a> Canvas<'a> {
     /// Forme libre : distance signée et couleur en unités logiques.
     pub fn shade(&mut self, b: [f32; 4], dist: impl Fn(f32, f32) -> f32, paint: impl Fn(f32, f32) -> (u32, f32)) {
         let s = self.s;
+        let (ox, oy) = self.at;
+        let b = [b[0] + ox, b[1] + oy, b[2], b[3]];
         let x0 = ((b[0] * s).floor() as i32 - 1).max(self.clip[0]);
         let y0 = ((b[1] * s).floor() as i32 - 1).max(self.clip[1]);
         let x1 = (((b[0] + b[2]) * s).ceil() as i32 + 1).min(self.clip[2]);
         let y1 = (((b[1] + b[3]) * s).ceil() as i32 + 1).min(self.clip[3]);
         for y in y0..y1 {
             for x in x0..x1 {
-                let (px, py) = ((x as f32 + 0.5) / s, (y as f32 + 0.5) / s);
+                let (px, py) = ((x as f32 + 0.5) / s - ox, (y as f32 + 0.5) / s - oy);
                 let c = 0.5 - dist(px, py) * s;
                 if c > 0.0 {
                     let (color, a) = paint(px, py);
@@ -182,6 +212,7 @@ impl<'a> Canvas<'a> {
             return;
         }
         let s = self.s;
+        let (x, y) = (x + self.at.0, y + self.at.1);
         let (hw, hh, r) = (w * s / 2.0, h * s / 2.0, r * s);
         let (cx, cy) = (x * s + hw, y * s + hh);
         self.sdf([cx - hw, cy - hh, cx + hw, cy + hh], color, alpha, |px, py| {
@@ -194,6 +225,7 @@ impl<'a> Canvas<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn ripple(&mut self, r: [f32; 4], corner: f32, at: (f32, f32), radius: f32, color: u32, alpha: f32) {
         let s = self.s;
+        let (r, at) = ([r[0] + self.at.0, r[1] + self.at.1, r[2], r[3]], (at.0 + self.at.0, at.1 + self.at.1));
         let (hw, hh, k) = (r[2] * s / 2.0, r[3] * s / 2.0, corner * s);
         let (cx, cy, ox, oy, rad) = (r[0] * s + hw, r[1] * s + hh, at.0 * s, at.1 * s, radius * s);
         let bb = [(cx - hw).max(ox - rad), (cy - hh).max(oy - rad), (cx + hw).min(ox + rad), (cy + hh).min(oy + rad)];
@@ -206,7 +238,8 @@ impl<'a> Canvas<'a> {
 
     pub fn line(&mut self, a: (f32, f32), b: (f32, f32), width: f32, color: u32, alpha: f32) {
         let s = self.s;
-        let (ax, ay, bx, by, r) = (a.0 * s, a.1 * s, b.0 * s, b.1 * s, width * s / 2.0);
+        let (ox, oy) = self.at;
+        let (ax, ay, bx, by, r) = ((a.0 + ox) * s, (a.1 + oy) * s, (b.0 + ox) * s, (b.1 + oy) * s, width * s / 2.0);
         let (vx, vy) = (bx - ax, by - ay);
         let l2 = (vx * vx + vy * vy).max(1e-6);
         let bb = [ax.min(bx) - r, ay.min(by) - r, ax.max(bx) + r, ay.max(by) + r];
@@ -225,7 +258,7 @@ impl<'a> Canvas<'a> {
 
     pub fn ring(&mut self, cx: f32, cy: f32, r: f32, width: f32, color: u32, alpha: f32) {
         let s = self.s;
-        let (cx, cy, r, hw) = (cx * s, cy * s, r * s, width * s / 2.0);
+        let (cx, cy, r, hw) = ((cx + self.at.0) * s, (cy + self.at.1) * s, r * s, width * s / 2.0);
         self.sdf([cx - r - hw, cy - r - hw, cx + r + hw, cy + r + hw], color, alpha, |px, py| {
             (((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - r).abs() - hw
         });
@@ -244,6 +277,8 @@ impl<'a> Canvas<'a> {
         let fonts = self.fonts;
         let f = fonts.get(w);
         let s = self.s;
+        let (x, yl) = (x + self.at.0, y);
+        let y = y + self.at.1;
         // Ligne entièrement hors de la zone : aucun contour à calculer.
         if (y + size * 0.4) * s < self.clip[1] as f32 || (y - size * 1.1) * s > self.clip[3] as f32 {
             return;
@@ -253,9 +288,9 @@ impl<'a> Canvas<'a> {
         let mut pen = x * s;
         for c in t.chars() {
             if let Some(em) = special(c) {
-                let (px, k) = (pen / s, size);
+                let (px, k) = (pen / s - self.at.0, size);
                 let sw = if w == Weight::Regular { 0.078 } else { 0.095 } * k;
-                let p = |u: f32, v: f32| (px + u * k, y - v * k);
+                let p = |u: f32, v: f32| (px + u * k, yl - v * k);
                 match c {
                     '√' => self.polyline(&[p(0.06, 0.3), p(0.17, 0.36), p(0.31, 0.04), p(0.5, 0.74), p(0.7, 0.74)], sw, color, alpha),
                     'π' => {
@@ -300,7 +335,7 @@ impl<'a> Canvas<'a> {
         let [x0, y0, x1, y1] = self.region;
         for y in y0..y1 {
             let t = y as f32 / self.h as f32;
-            let row = &mut self.buf[(y * self.w) as usize..][..self.w as usize];
+            let row = &mut self.buf[((y - self.band.0) * self.w) as usize..][..self.w as usize];
             let ch = |s: u32| (top >> s & 255) as f32 + ((bottom >> s & 255) as f32 - (top >> s & 255) as f32) * t;
             let (r, g, b) = (ch(16), ch(8), ch(0));
             for (x, p) in row.iter_mut().enumerate().take(x1 as usize).skip(x0 as usize) {
@@ -338,7 +373,7 @@ impl<'a> Canvas<'a> {
                 }
                 let cov = (0.5 - d).clamp(0.0, 1.0);
                 if cov < 1.0 {
-                    let i = (y * self.w + x) as usize;
+                    let i = ((y - self.band.0) * self.w + x) as usize;
                     let p = self.buf[i];
                     let m = |s: u32| ((p >> s & 255) as f32 * cov + 0.5) as u32;
                     self.buf[i] = ((255.0 * cov + 0.5) as u32) << 24 | m(16) << 16 | m(8) << 8 | m(0);

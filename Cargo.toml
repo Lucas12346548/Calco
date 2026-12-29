@@ -1,6 +1,6 @@
 [package]
 name = "calco"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2021"
 description = "Calculatrice Windows native et légère"
 license = "MIT"
@@ -47,3 +47,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Les tests dessinent des milliers d'images.
+[profile.test]
+opt-level = 2

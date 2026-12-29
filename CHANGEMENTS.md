@@ -4,6 +4,22 @@ Toutes les notes de version sont ici. Calco, GitHub et Discord lisent ce fichier
 
 Pour ajouter une version, écris une partie `## Version X` en haut de la liste. Range chaque changement sous une de ces catégories : `### ✨ Nouveautés`, `### 🔧 Améliorations`, `### 🐛 Corrections de bugs`, `### ⚡ Performances`, `### 🎨 Interface`. Une ligne par changement : `- **Titre** : explication.`
 
+## Version 1.6.0
+
+### ✨ Nouveautés
+- **Fenêtre adaptable** : tire un bord ou un coin dans la forme que tu veux. Les touches, l'écran et les panneaux se replacent tout seuls.
+- **Plein écran** : clique sur le carré en haut à droite, fais un double clic sur le haut de la fenêtre, ou appuie sur F11.
+- **Historique à côté** : dans une fenêtre large, il reste ouvert à droite du clavier. Les paramètres et les thèmes s'y ouvrent aussi.
+- **Sur un côté de l'écran** : tire Calco contre un bord, ou utilise la touche Windows et une flèche. Il prend la moitié de l'écran.
+
+### 🔧 Améliorations
+- **Forme gardée** : Calco se rouvre avec la même largeur, la même hauteur, et en plein écran s'il y était.
+- **Changement d'écran** : si la définition de l'écran change, Calco reste entier et visible.
+- **Aide complétée** : elle explique la fenêtre et le plein écran. F1 l'ouvre.
+
+### 🐛 Corrections de bugs
+- **Bas de l'aide** : une ligne de texte dépassait un peu sous la liste.
+
 ## Version 1.5.0
 
 ### ✨ Nouveautés

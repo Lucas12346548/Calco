@@ -1,4 +1,4 @@
-# Fonctions communes aux essais : souris, clavier, fenêtres et captures.
+﻿# Fonctions communes aux essais : souris, clavier, fenêtres et captures.
 if (-not ('Mes' -as [type])) {
 Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading; using System.Diagnostics; using System.Text;
@@ -53,6 +53,22 @@ public static class Mes {
   // Glisse la souris, bouton enfoncé, depuis un point de la fenêtre.
   public static void Drag(IntPtr h, double x, double y, int dx, int dy) { R r; GetWindowRect(h, out r); int a = r.l + (int)x, b = r.t + (int)y; SetCursorPos(a, b); Thread.Sleep(80); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(80);
     for (int i = 1; i <= 10; i++) { SetCursorPos(a + dx * i / 10, b + dy * i / 10); Thread.Sleep(25); } Thread.Sleep(80); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(150); }
+  [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
+  public static void Double(IntPtr h, double x, double y) { Move(h, x, y); Thread.Sleep(60); for (int i = 0; i < 2; i++) { mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(20); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(60); } }
+  // Touche Windows et une flèche.
+  public static void Win(byte v) { keybd_event(0x5B, 0, 1, UIntPtr.Zero); Thread.Sleep(60); keybd_event(v, 0, 1, UIntPtr.Zero); Thread.Sleep(60); keybd_event(v, 0, 3, UIntPtr.Zero); Thread.Sleep(60); keybd_event(0x5B, 0, 3, UIntPtr.Zero); Thread.Sleep(200); }
+  // Formes, plein écran, clics et touches au hasard.
+  public static int Secoue(IntPtr h, int seconds, int seed) {
+    var a = new Random(seed); var s = Stopwatch.StartNew(); int n = 0; string k = "0123456789+-*/(),%!htscf=\r\b\x1b";
+    while (s.Elapsed.TotalSeconds < seconds) {
+      int q = a.Next(12); R r; GetWindowRect(h, out r);
+      if (q < 3) { if (IsZoomed(h)) ShowWindow(h, 9); MoveWindow(h, a.Next(-50, 300), a.Next(0, 200), a.Next(238, 1000), a.Next(343, 740), true); }
+      else if (q == 3) ShowWindow(h, IsZoomed(h) ? 9 : 3);
+      else if (q == 4 && a.Next(6) == 0) { ShowWindow(h, 6); Thread.Sleep(50); ShowWindow(h, 9); }
+      else if (q < 8) { int w = r.r - r.l, t = r.b - r.t; Move(h, a.Next(8, w - 8), a.Next(Math.Min(t - 20, t / 9), t - 8)); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(a.Next(12)); mouse_event(4,0,0,0,UIntPtr.Zero); }
+      else PostMessage(h, 0x102, (IntPtr)k[a.Next(k.Length)], IntPtr.Zero);
+      Thread.Sleep(a.Next(30)); n++; }
+    return n; }
   // Ctrl et une touche, comme au clavier.
   public static void Ctrl(byte v) { keybd_event(0x11, 0, 0, UIntPtr.Zero); Thread.Sleep(30); keybd_event(v, 0, 0, UIntPtr.Zero); Thread.Sleep(30); keybd_event(v, 0, 2, UIntPtr.Zero); Thread.Sleep(30); keybd_event(0x11, 0, 2, UIntPtr.Zero); Thread.Sleep(120); }
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }

@@ -28,7 +28,7 @@ pub(super) struct Sheet {
 }
 
 /// Mode d'emploi, dans les paramètres. Un bouton, un titre, une explication. Sans explication, c'est un titre de partie.
-const HELP: [(Option<Act>, &str, &str); 36] = [
+const HELP: [(Option<Act>, &str, &str); 40] = [
     (None, "Les boutons du haut", ""),
     (Some(Act::History), "Historique", "Tes 50 derniers calculs, même après une fermeture. Clique sur une ligne pour reprendre son résultat. Effacer les supprime tous."),
     (Some(Act::Themes), "Thèmes", "Change les couleurs."),
@@ -59,7 +59,11 @@ const HELP: [(Option<Act>, &str, &str); 36] = [
     (None, "ln, log et e", "Logarithme népérien, logarithme décimal, et le nombre e. log de 1 000 donne 3."),
     (None, "n! et 1/x", "Tape 5 puis n! : 120. Tape 4 puis 1/x : 0,25."),
     (None, "La fenêtre", ""),
-    (None, "Changer la taille", "Tire un bord ou un coin. Ou garde Ctrl et tourne la molette. Ctrl + 0 revient à la taille de base."),
+    (None, "Changer la taille", "Tire un bord ou un coin, dans la forme que tu veux. Les touches et l'écran s'adaptent."),
+    (Some(Act::Maximize), "Plein écran", "Clique sur ce carré, en haut à droite. Un double clic sur le haut de la fenêtre ou F11 font pareil. Refais le pour revenir."),
+    (None, "Sur un côté de l'écran", "Tire le haut de la fenêtre contre un bord de l'écran. Ou garde la touche Windows et appuie sur une flèche."),
+    (None, "Fenêtre large", "L'historique reste ouvert à droite. Les paramètres et les thèmes s'ouvrent au même endroit, et le clavier marche toujours."),
+    (None, "Grossir ou rapetisser", "Garde Ctrl et tourne la molette. Ctrl + 0 revient à la taille de base."),
     (None, "Déplacer", "Tire le haut de la fenêtre. Calco se rouvre au même endroit, à la même taille."),
     (None, "Au clavier", ""),
     (None, "Ouvrir", "C convertir, F fonctions, H historique, T thèmes, S paramètres, F1 aide."),
@@ -200,8 +204,7 @@ fn draw_kind(c: &mut Canvas, p: &Palette, k: Kind, cx: f32, cy: f32) {
     }
 }
 
-const X: f32 = 18.0;
-const CARD_W: f32 = W - 2.0 * X;
+const CARD_W: f32 = W - 36.0;
 const IN: f32 = 18.0;
 const TOP: f32 = 70.0;
 const FOOT: f32 = 68.0;
@@ -211,6 +214,8 @@ const DELAY: f32 = 0.3;
 /// La fenêtre « Quoi de neuf », posée au dessus de Calco.
 pub(super) struct Modal {
     sheet: Sheet,
+    /// Taille de Calco.
+    size: (f32, f32),
     version: &'static str,
     pub open: bool,
     /// Attente restante, puis ouverture de 0 à 1.
@@ -223,15 +228,20 @@ pub(super) struct Modal {
 }
 
 impl Modal {
-    pub fn new(news: &[Release]) -> Self {
+    pub fn new(news: &[Release], w: f32, h: f32) -> Self {
         let sheet = Sheet::new(news, CARD_W - 2.0 * IN, news.len() > 1);
         let version = news.first().map_or("", |r| r.version);
-        Self { sheet, version, open: true, delay: DELAY, t: 0.0, scroll: 0.0, scroll_to: 0.0, ok: 0.0, cross: 0.0 }
+        Self { sheet, size: (w, h), version, open: true, delay: DELAY, t: 0.0, scroll: 0.0, scroll_to: 0.0, ok: 0.0, cross: 0.0 }
+    }
+    pub fn set_view(&mut self, w: f32, h: f32) {
+        self.size = (w, h);
+        self.scroll_to = self.scroll_to.min(self.max_scroll());
+        self.scroll = self.scroll.min(self.max_scroll());
     }
     /// Au centre, à la taille du texte, sans jamais dépasser Calco.
     fn card(&self) -> [f32; 4] {
-        let h = (TOP + self.sheet.h + FOOT).clamp(200.0, H - 100.0);
-        [X, (H - h) / 2.0, CARD_W, h]
+        let h = (TOP + self.sheet.h + FOOT).clamp(200.0, (self.size.1 - 100.0).max(200.0));
+        [(self.size.0 - CARD_W) / 2.0, (self.size.1 - h) / 2.0, CARD_W, h]
     }
     fn view(&self) -> f32 {
         self.card()[3] - TOP - FOOT
@@ -275,7 +285,7 @@ impl Modal {
         let was = self.t;
         self.t = (self.t + if self.open { dt / 0.24 } else { -dt / 0.15 }).clamp(0.0, 1.0);
         if self.t != was {
-            marks.push(FULL);
+            marks.push([0.0, 0.0, self.size.0, self.size.1]);
         }
         let [x, y, w, _] = self.card();
         if chase(&mut self.scroll, self.scroll_to, 20.0, dt) {
@@ -297,7 +307,7 @@ impl Modal {
         let a = ease(self.t);
         // Le fond s'assombrit, un peu moins sur un thème clair.
         c.opacity = a;
-        c.rrect(0.0, 0.0, W, H, 0.0, mix(p.shadow, 0, 0.7), 0.5);
+        c.rrect(0.0, 0.0, self.size.0, self.size.1, 0.0, mix(p.shadow, 0, 0.7), 0.5);
         let [x, y, w, h] = self.card();
         let y = y + (1.0 - a) * 18.0;
         for (i, m) in [9.0, 6.0, 3.0, 1.0].into_iter().enumerate() {

@@ -13,7 +13,7 @@ permissions:
 jobs:
   compiler:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 65
     env:
       # Version de Rust avec laquelle Calco est testé.
       RUST: 1.97.0
@@ -52,7 +52,7 @@ jobs:
   essai:
     needs: compiler
     runs-on: windows-latest
-    timeout-minutes: 38
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -69,6 +69,9 @@ jobs:
       - name: Chaque fonction, à la souris et au clavier
         shell: pwsh
         run: ./essais/fonctions.ps1
+      - name: Essais de la fenêtre
+        shell: pwsh
+        run: ./essais/fenetre.ps1
       - name: Écrans de l'installateur, annulation et coupures
         shell: pwsh
         run: ./essais/installateur.ps1

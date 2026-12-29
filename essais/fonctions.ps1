@@ -1,36 +1,7 @@
-# Chaque fonction de Calco sur un vrai Windows, à la souris et au clavier : notes de version, touches, historique,
+﻿# Chaque fonction de Calco sur un vrai Windows, à la souris et au clavier : notes de version, touches, historique,
 # thèmes, paramètres, puis une longue série d'actions au hasard pour la stabilité.
 param([string]$Captures = 'captures')
-$ErrorActionPreference = 'Stop'
-$version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
-$numero = 0; $version.Split('.') | ForEach-Object { $numero = $numero * 1000 + [int]$_ }
-$setup = (Resolve-Path "dist/Calco-$version-Installateur.exe").Path
-$dossier = Join-Path $env:LOCALAPPDATA 'Programs\Calco'
-$exe = Join-Path $dossier 'Calco.exe'
-$cle = 'HKCU:\Software\Calco'
-$quoi = "Calco $version : quoi de neuf"
-Add-Type -AssemblyName System.Windows.Forms
-. "$PSScriptRoot/outils.ps1"
-New-Item -ItemType Directory -Force $Captures | Out-Null
-$Captures = (Resolve-Path $Captures).Path
-[Mes]::Animations()
-$q = Start-Process $setup '/S' -PassThru; $null = $q.Handle
-if (-not $q.WaitForExit(30000) -or $q.ExitCode) { throw 'installation' }
-
-function Regler($nom, $valeur) { New-ItemProperty -Force $cle -Name $nom -PropertyType DWord -Value $valeur | Out-Null }
-function Valeur($nom) { (Get-ItemProperty $cle -ErrorAction SilentlyContinue).$nom }
-function Lancer {
-    $script:p = Start-Process $exe -PassThru; $null = $p.Handle
-    Attendre 'ouverture' 10 { (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero }
-    $script:h = Fenetre 'CalcoWindow'
-    [void][Mes]::SetForegroundWindow($h); Start-Sleep -Milliseconds 1300
-}
-function Quitter { [void][Mes]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero); if (-not $p.WaitForExit(5000)) { throw 'Calco ne se ferme pas' } }
-function Clic($x, $y) { [Mes]::Click($h, $x, $y); Start-Sleep -Milliseconds 60 }
-function Touches($t) { [Mes]::Keys($h, $t, 25) }
-function Presse { for ($i = 0; $i -lt 5; $i++) { Start-Sleep -Milliseconds 120; try { return (Get-Clipboard -Raw) } catch { } } }
-function Voir($attendu, $quoi) { $vu = Presse; if ($vu -ne $attendu) { Photo $h "$Captures/echec.png"; throw "$quoi : '$vu' au lieu de '$attendu'" } }
-$echap = "$([char]27)"
+. "$PSScriptRoot/depart.ps1"
 
 $histo = "$env:LOCALAPPDATA\Calco\historique.txt"
 Remove-Item $histo -ErrorAction SilentlyContinue
@@ -211,35 +182,6 @@ Clic 60 167; Start-Sleep -Milliseconds 600; Clic 90 274; Start-Sleep -Millisecon
 Touches 'h'; Start-Sleep -Milliseconds 500; Photo $h "$Captures/heures-historique.png"; Touches $echap; [Mes]::Key($h, $suppr)
 Write-Host 'Calcul d heures : bon.'
 
-# Place et taille de la fenêtre.
-[Mes]::Drag($h, 220, 22, -150, -40); $a = Cadre $h
-Quitter; Lancer; if ((Cadre $h) -ne $a) { throw "place : $(Cadre $h) au lieu de $a" }
-Regler 'X' 90000; Regler 'Y' 90000; $p.Kill(); [void]$p.WaitForExit(5000); Lancer
-$z = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea; $r = (Cadre $h).Split(' ') | ForEach-Object { [int]$_ }
-if ($r[0] -lt $z.Left -or $r[1] -lt $z.Top -or $r[0] + 340 -gt $z.Right -or $r[1] + 580 -gt $z.Bottom) { throw "écran disparu : fenêtre à $r" }
-function Taille { [int](Cadre $h).Split(' ')[2] }
-function Proportions($quoi) { $r = (Cadre $h).Split(' ') | ForEach-Object { [int]$_ }; if ([math]::Abs($r[3] - $r[2] * 580 / 340) -gt 1.5) { throw "$quoi : $r" }; if ([math]::Abs((Valeur 'Taille') - $r[2] / 3.4) -gt 1) { throw "$quoi : taille gardée $(Valeur 'Taille') pour $r" } }
-Regler 'X' 60; Regler 'Y' 20; $p.Kill(); [void]$p.WaitForExit(5000); Lancer
-[Mes]::Drag($h, 332, 572, 60, 60); $w = Taille; if ($w -lt 370) { throw "tirer le coin : $(Cadre $h)" }; Proportions 'coin'; Photo $h "$Captures/taille-grande.png"
-[Mes]::Drag($h, 1, 300, 50, 0); if ((Taille) -ge $w) { throw 'tirer la gauche' }; Proportions 'bord gauche'
-$w = Taille; $r = (Cadre $h).Split(' ') | ForEach-Object { [int]$_ }; [Mes]::Drag($h, 150, $r[3] - 2, 0, 40); if ((Taille) -le $w) { throw 'tirer le bas' }; Proportions 'bord bas'
-$a = Cadre $h; Quitter; Lancer; if ((Cadre $h) -ne $a) { throw "taille : $(Cadre $h) au lieu de $a" }
-# Une touche répond à sa nouvelle place.
-$k = [Mes]::Zoom($h); [Mes]::Key($h, $suppr); Touches '9'; Clic ($touche['7'][0] * $k) ($touche['7'][1] * $k); Touches $copier; Voir '97' 'touche 7 dans une fenêtre agrandie'
-[Mes]::Drag($h, (Taille) - 8, 580 * $k - 8, -400, -400); if ((Taille) -ne 238) { throw "plus petite taille : $(Cadre $h)" }; Proportions 'petite'; Start-Sleep -Milliseconds 400; Photo $h "$Captures/taille-petite.png"
-[Mes]::Ctrl(0x30); if ((Taille) -ne 340) { throw "Ctrl 0 : $(Cadre $h)" }
-Touches $copier; Voir '97' 'Ctrl 0 n écrit rien'
-[void][Mes]::PostMessage($h, 0x20A, [IntPtr]((120 -shl 16) + 8), [IntPtr]::Zero); Start-Sleep -Milliseconds 300; if ((Taille) -ne 374) { throw "Ctrl et molette : $(Cadre $h)" }
-[Mes]::Ctrl(0x6D); if ((Taille) -ne 340) { throw "Ctrl moins : $(Cadre $h)" }
-[void][Mes]::MoveWindow($h, 300, 80, 340, 580, $true); Start-Sleep -Milliseconds 300
-Clic 135 23; Start-Sleep -Milliseconds 600; Clic 300 348; Start-Sleep -Milliseconds 500; if ((Taille) -ne 374) { throw "bouton plus : $(Cadre $h)" }
-[Mes]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40; [Mes]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 500
-if ((Taille) -ne 408) { throw "deux clics au même endroit sur plus : $(Cadre $h)" }; Photo $h "$Captures/taille-reglage.png"
-foreach ($i in 1..30) { [Mes]::Ctrl(0x6B) }; $r = (Cadre $h).Split(' ') | ForEach-Object { [int]$_ }; if ($r[3] -gt $z.Height -or $r[1] -lt $z.Top -or $r[1] + $r[3] -gt $z.Bottom) { throw "plus grande taille : $r dans $z" }; Proportions 'grande'
-Start-Sleep 1; Write-Host "RAM à la plus grande taille, $(Valeur 'Taille') %, au repos : $(Ram $p.Id) Mo."
-[Mes]::Ctrl(0x30); Touches $echap; Start-Sleep -Milliseconds 400; if ((Taille) -ne 340) { throw 'retour à la taille de base' }
-Write-Host 'Place et taille : bord, coin, molette, clavier, boutons et bornes, bon.'
-
 # Les 18 thèmes, un par un.
 Touches 't'; Start-Sleep -Milliseconds 500
 foreach ($i in 0..17) {
@@ -264,15 +206,15 @@ Clic 170 544; Start-Sleep -Milliseconds 600; [void][Mes]::SetCursorPos(5, 5); St
 [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 700; Photo $h "$Captures/versions-fin.png"
 Clic 27 70; Start-Sleep -Milliseconds 500; [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 800; $avant = Valeur 'Auto'; Clic 290 327
 if ((Valeur 'Auto') -eq $avant) { throw 'la flèche de l historique des versions ne revient pas aux paramètres' }
-Regler 'Auto' 0; Regler 'Taille' 100; Touches $echap
+Regler 'Auto' 0; Touches $echap
 Quitter; Lancer
 Write-Host 'Paramètres et historique des mises à jour : bons.'
 
 # Réduire et rouvrir, puis fermer avec la croix.
-Clic 277 23; Start-Sleep -Milliseconds 500
+Clic 259 23; Start-Sleep -Milliseconds 500
 if (-not [Mes]::IsIconic($h)) { throw 'le bouton réduire ne marche pas' }
 [void][Mes]::ShowWindow($h, 9); Start-Sleep -Milliseconds 500
-Clic 313 23; if (-not $p.WaitForExit(5000)) { throw 'la croix ne ferme pas' }
+Clic 317 23; if (-not $p.WaitForExit(5000)) { throw 'la croix ne ferme pas' }
 
 # Mémoire pendant les animations : Calco garde une image de sa fenêtre le temps du mouvement.
 Lancer; Start-Sleep 1; $pic = 0

@@ -14,7 +14,7 @@ fn main() {
 mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
-    use calco_core::ui::{Act, Effect, H, Net, Phase, Prefs, SIZES, Ui, W};
+    use calco_core::ui::{Act, Effect, H, LOW, Net, Phase, Prefs, SIZES, Ui, W, scale_for};
     use calco_core::units::Rates;
     use calco_core::{notes, touche};
     use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
@@ -46,6 +46,8 @@ mod win {
     const WM_SAVE_AND_CLOSE: u32 = WM_APP + 1;
     /// Calco-maj.exe a répondu : voir NEWS.
     const WM_NEWS: u32 = WM_APP + 2;
+    /// Lignes dessinées à la fois en plein écran.
+    const BAND: i32 = 64;
     const HISTORY_MAX: usize = 50;
     /// Ctrl enfoncé pendant un tour de molette.
     const CTRL_HELD: u32 = 8;
@@ -102,13 +104,40 @@ mod win {
         last: Instant,
         running: bool,
         tracking: bool,
-        /// La souris tire un bord : lequel, la fenêtre et la souris au départ.
-        sizing: Option<(u32, RECT, POINT)>,
+        /// Taille de la fenêtre en pixels.
+        w: i32,
+        h: i32,
+        /// En plein écran : fenêtre ordinaire, sans transparence, dessinée par bandes.
+        full: bool,
     }
 
     impl App {
-        fn size(&self) -> (i32, i32) {
-            ((W * self.scale).round() as i32, (H * self.scale).round() as i32)
+        /// La fenêtre a pris cette taille : tout se replace. `base` est l'échelle de Windows.
+        fn fit(&mut self, w: i32, h: i32, base: f32, full: bool) {
+            (self.w, self.h, self.full) = (w, h, full);
+            self.scale = scale_for(w as f32, h as f32, base);
+            self.ui.set_view(w as f32 / self.scale, h as f32 / self.scale, full);
+            self.ui.set_size(((w as f32 / W).min(h as f32 / H) / base * 100.0).round() as u32);
+        }
+
+        /// Une fenêtre en plein écran prend trop de mémoire en une seule image : elle se dessine par bandes,
+        /// et Windows garde le résultat.
+        unsafe fn render_full(&mut self, hwnd: HWND) {
+            unsafe {
+                if self.surface.as_ref().is_none_or(|s| (s.w, s.h) != (self.w, BAND)) {
+                    self.surface = None;
+                    self.surface = Surface::new(self.w, BAND);
+                }
+                let Some(s) = &self.surface else { return };
+                let to = GetDC(hwnd);
+                let buf = std::slice::from_raw_parts_mut(s.bits, (self.w * BAND) as usize);
+                self.ui.draw_bands(buf, self.w, self.h, BAND, self.scale, &self.fonts, |_, [x0, y0, x1, y1], first| {
+                    BitBlt(to, x0, y0, x1 - x0, y1 - y0, s.dc, x0, y0 - first, SRCCOPY);
+                    // La copie doit finir avant que la bande suivante prenne la place.
+                    GdiFlush();
+                });
+                ReleaseDC(hwnd, to);
+            }
         }
 
         /// Redessine les zones qui ont changé et n'envoie qu'elles à Windows.
@@ -117,7 +146,10 @@ mod win {
                 if !self.ui.is_dirty() {
                     return;
                 }
-                let (w, h) = self.size();
+                if self.full {
+                    return self.render_full(hwnd);
+                }
+                let (w, h) = (self.w, self.h);
                 if self.surface.as_ref().is_none_or(|s| (s.w, s.h) != (w, h)) {
                     self.surface = None;
                     self.surface = Surface::new(w, h);
@@ -245,7 +277,7 @@ mod win {
                 WS_EX_LAYERED | WS_EX_APPWINDOW,
                 class.as_ptr(),
                 title.as_ptr(),
-                WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX,
+                WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME,
                 CW_USEDEFAULT, 0, 0, 0,
                 null_mut(), null_mut(), inst, null(),
             );
@@ -254,8 +286,10 @@ mod win {
             }
             // Même place que la dernière fois, si un écran s'y trouve encore.
             let place = saved_place().map(|(x, y)| (x + shift, y + shift));
+            let shape = saved_shape();
             let place = place.filter(|&(x, y)| {
-                let r = RECT { left: x, top: y, right: x + W as i32, bottom: y + H as i32 };
+                let (w, h) = shape.unwrap_or((W, H));
+                let r = RECT { left: x, top: y, right: x + w as i32, bottom: y + h as i32 };
                 !MonitorFromRect(&r, MONITOR_DEFAULTTONULL).is_null()
             });
             if let Some((x, y)) = place {
@@ -302,20 +336,26 @@ mod win {
                 last: Instant::now(),
                 running: false,
                 tracking: false,
-                sizing: None,
+                w: 0,
+                h: 0,
+                full: false,
             };
 
-            // Sinon, le centre de l'écran. Calco ne dépasse jamais sa hauteur.
+            // Sinon, le centre de l'écran. Calco ne le dépasse jamais.
             let r = work_area(hwnd);
-            app.scale = wanted_scale(dpi, app.ui.prefs().size, r);
-            let (w, h) = app.size();
+            let base = dpi as f32 / 96.0;
+            // Avant la 1.6.0, seule une taille en pour cent était gardée.
+            let k = app.ui.prefs().size as f32 / 100.0;
+            let (w, h) = shape.unwrap_or((W * k, H * k));
+            let (w, h) = fit_screen((w * base).round(), (h * base).round(), r);
+            app.fit(w, h, base, false);
             let (x, y) = place.unwrap_or(((r.left + r.right - w) / 2, (r.top + r.bottom - h) / 2));
             let (x, y) = keep_inside(x, y, w, h, r);
             SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
             app.render(hwnd);
             APP.with(|a| *a.borrow_mut() = Some(app));
             update_title(hwnd);
-            ShowWindow(hwnd, SW_SHOW);
+            ShowWindow(hwnd, if reg_get("Plein", 0) == 1 && shift == 0 { SW_SHOWMAXIMIZED } else { SW_SHOW });
             SetForegroundWindow(hwnd);
             // Lance l'animation d'ouverture.
             with(|a| a.wake(hwnd));
@@ -389,14 +429,40 @@ mod win {
         let (x, y) = (reg_get("X", NONE), reg_get("Y", NONE));
         (x != NONE && y != NONE).then_some((x as i32, y as i32)).filter(|(x, y)| x.abs() < 100_000 && y.abs() < 100_000)
     }
+    /// Dernière forme, sans l'échelle de Windows : elle reste bonne sur un autre écran.
+    fn saved_shape() -> Option<(f32, f32)> {
+        let (w, h) = (reg_get("Largeur", 0) as f32 / 100.0, reg_get("Hauteur", 0) as f32 / 100.0);
+        ((60.0..40_000.0).contains(&w) && (60.0..40_000.0).contains(&h)).then_some((w, h))
+    }
+    /// Garde la place et la forme de la fenêtre ordinaire, même pendant qu'elle est en plein écran ou réduite.
     unsafe fn save_place(hwnd: HWND) {
         unsafe {
-            let mut r: RECT = zeroed();
-            if IsIconic(hwnd) == 0 && GetWindowRect(hwnd, &mut r) != 0 {
-                reg_set("X", r.left as u32);
-                reg_set("Y", r.top as u32);
+            let mut p: WINDOWPLACEMENT = zeroed();
+            p.length = size_of::<WINDOWPLACEMENT>() as u32;
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            if GetWindowPlacement(hwnd, &mut p) == 0 || GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi) == 0 {
+                return;
+            }
+            // Windows compte cette place depuis le coin libre de l'écran, sans la barre des tâches.
+            let (dx, dy) = (mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top);
+            let (r, base) = (p.rcNormalPosition, base(hwnd));
+            let hundredths = |n: i32| (n as f32 / base * 100.0).round() as u32;
+            let full = IsZoomed(hwnd) != 0 || IsIconic(hwnd) != 0 && p.flags & WPF_RESTORETOMAXIMIZED != 0;
+            for (name, v) in [
+                ("X", (r.left + dx) as u32),
+                ("Y", (r.top + dy) as u32),
+                ("Largeur", hundredths(r.right - r.left)),
+                ("Hauteur", hundredths(r.bottom - r.top)),
+                ("Plein", full as u32),
+            ] {
+                reg_set(name, v);
             }
         }
+    }
+    /// Pixels par unité, selon l'échelle de Windows.
+    unsafe fn base(hwnd: HWND) -> f32 {
+        unsafe { GetDpiForWindow(hwnd).max(96) as f32 / 96.0 }
     }
     unsafe fn work_area(hwnd: HWND) -> RECT {
         unsafe {
@@ -409,36 +475,80 @@ mod win {
     fn keep_inside(x: i32, y: i32, w: i32, h: i32, r: RECT) -> (i32, i32) {
         (x.min(r.right - w).max(r.left), y.min(r.bottom - h).max(r.top))
     }
-    fn wanted_scale(dpi: u32, percent: u32, work: RECT) -> f32 {
-        fit_scale(dpi as f32 / 96.0 * percent as f32 / 100.0, work)
+    /// Réduit une taille trop grande pour l'écran, sans changer sa forme.
+    fn fit_screen(w: f32, h: f32, work: RECT) -> (i32, i32) {
+        let k = ((work.right - work.left) as f32 / w).min((work.bottom - work.top) as f32 / h);
+        let k = if k > 0.1 { k.min(1.0) } else { 1.0 };
+        ((w * k).round() as i32, (h * k).round() as i32)
     }
 
     /// Applique la taille des réglages. Le point sous la souris ne bouge pas : un bouton reste sous le doigt.
-    unsafe fn resize(hwnd: HWND) {
+    /// `shape` rend aussi la forme de base.
+    unsafe fn resize(hwnd: HWND, shape: bool) {
         unsafe {
-            let (dpi, work) = (GetDpiForWindow(hwnd).max(96), work_area(hwnd));
+            let (base, work) = (base(hwnd), work_area(hwnd));
             let (mut r, mut m): (RECT, POINT) = (zeroed(), zeroed());
             GetWindowRect(hwnd, &mut r);
             GetCursorPos(&mut m);
-            let new = with(|a| {
-                a.scale = wanted_scale(dpi, a.ui.prefs().size, work);
-                // L'écran n'a pas plus de place : le réglage s'arrête là.
-                a.ui.set_size((a.scale * 9600.0 / dpi as f32).round() as u32);
-                a.ui.mark_all();
-                save_prefs(a.ui.prefs());
-                a.size()
-            });
-            let Some((w, h)) = new else { return };
+            let Some(size) = with(|a| a.ui.prefs().size as f32 / 100.0 * base) else { return };
+            let (w0, h0) = ((r.right - r.left).max(1) as f32, (r.bottom - r.top).max(1) as f32);
+            let k = size / (w0 / W).min(h0 / H);
+            let (w, h) = if shape { (W * size, H * size) } else { (w0 * k, h0 * k) };
+            let (w, h) = fit_screen(w, h, work);
             let over = m.x >= r.left && m.x < r.right && m.y >= r.top && m.y < r.bottom;
             let (cx, cy) = if over { (m.x, m.y) } else { ((r.left + r.right) / 2, (r.top + r.bottom) / 2) };
-            let k = w as f32 / (r.right - r.left).max(1) as f32;
-            let at = |c: i32, a: i32| c - ((c - a) as f32 * k).round() as i32;
-            let (x, y) = keep_inside(at(cx, r.left), at(cy, r.top), w, h, work);
+            let at = |c: i32, a: i32, k: f32| c - ((c - a) as f32 * k).round() as i32;
+            let (x, y) = keep_inside(at(cx, r.left, w as f32 / w0), at(cy, r.top, h as f32 / h0), w, h, work);
             SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+            // L'écran n'a pas plus de place : le réglage montre la vraie taille.
+            refit(hwnd);
+            save_place(hwnd);
+        }
+    }
+
+    /// Adapte Calco à la taille actuelle de la fenêtre et le redessine tout de suite.
+    unsafe fn refit(hwnd: HWND) {
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                return;
+            }
+            let (mut r, full, base): (RECT, _, _) = (zeroed(), IsZoomed(hwnd) != 0, base(hwnd));
+            // Le plein écran s'arrête à la barre des tâches, sur n'importe quel écran.
+            if full {
+                let (want, _) = full_area(hwnd);
+                GetWindowRect(hwnd, &mut r);
+                if (r.left, r.top, r.right, r.bottom) != (want.left, want.top, want.right, want.bottom) {
+                    SetWindowPos(hwnd, null_mut(), want.left, want.top, want.right - want.left, want.bottom - want.top, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSENDCHANGING);
+                }
+            }
+            // La transparence sert aux coins ronds. En plein écran, elle coûterait une image entière.
+            let style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let layered = WS_EX_LAYERED as isize;
+            if (style & layered == 0) != full {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, style ^ layered);
+                with(|a| a.surface = None);
+            }
+            GetWindowRect(hwnd, &mut r);
             with(|a| {
+                a.fit((r.right - r.left).max(1), (r.bottom - r.top).max(1), base, full);
                 a.render(hwnd);
                 a.wake(hwnd);
             });
+        }
+    }
+
+    /// Place du plein écran, et la même comptée depuis le coin de l'écran.
+    unsafe fn full_area(hwnd: HWND) -> (RECT, POINT) {
+        unsafe {
+            let mut mi: MONITORINFO = zeroed();
+            mi.cbSize = size_of::<MONITORINFO>() as u32;
+            GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi);
+            let (mut r, m) = (mi.rcWork, mi.rcMonitor);
+            // Barre des tâches masquée : une ligne reste libre, sinon elle ne pourrait plus revenir.
+            if (r.left, r.top, r.right, r.bottom) == (m.left, m.top, m.right, m.bottom) {
+                r.bottom -= 1;
+            }
+            (r, POINT { x: r.left - m.left, y: r.top - m.top })
         }
     }
 
@@ -447,7 +557,7 @@ mod win {
         let mut r: RECT = unsafe { zeroed() };
         unsafe { GetWindowRect(hwnd, &mut r) };
         let (x, y) = ((lp as i16) as i32, ((lp >> 16) as i16) as i32);
-        let s = with(|a| a.scale)?;
+        let s = with(|a| (!a.full).then_some(a.scale))??;
         let near = |d: i32, m: f32| d >= 0 && (d as f32) < (m * s).max(m);
         let (l, t, rr, b) = (x - r.left, y - r.top, r.right - 1 - x, r.bottom - 1 - y);
         // Les coins sont arrondis : leur pointe est vide et ne reçoit pas la souris. En haut, les boutons gardent leur place.
@@ -463,33 +573,6 @@ mod win {
             _ if near(t, 4.0) => HTTOP,
             _ => return None,
         })
-    }
-    /// Garde les proportions pendant que la souris tire un bord. Renvoie l'échelle, un pour cent entier :
-    /// Calco se rouvre ainsi au pixel près.
-    unsafe fn keep_shape(hwnd: HWND, edge: u32, r: &mut RECT) -> f32 {
-        let (dpi, work) = unsafe { (GetDpiForWindow(hwnd).max(96) as f32 / 96.0, work_area(hwnd)) };
-        let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-        let by_height = h * W / H;
-        let w = match edge {
-            HTLEFT | HTRIGHT => w,
-            HTTOP | HTBOTTOM => by_height,
-            _ => w.max(by_height),
-        };
-        let max = (fit_scale(SIZES.1 as f32 / 100.0 * dpi, work) / dpi * 100.0).floor().max(SIZES.0 as f32);
-        let percent = (w.max(1.0) / W / dpi * 100.0).round().clamp(SIZES.0 as f32, max);
-        let s = dpi * percent / 100.0;
-        let (w, h) = ((W * s).round(), (H * s).round() as i32);
-        if matches!(edge, HTLEFT | HTTOPLEFT | HTBOTTOMLEFT) {
-            r.left = r.right - w as i32;
-        } else {
-            r.right = r.left + w as i32;
-        }
-        if matches!(edge, HTTOP | HTTOPLEFT | HTTOPRIGHT) {
-            r.top = r.bottom - h;
-        } else {
-            r.bottom = r.top + h;
-        }
-        s
     }
 
     fn reg_read(key: &str, name: &str, default: u32) -> u32 {
@@ -710,11 +793,6 @@ mod win {
         unsafe { a.wake(hwnd) };
     }
 
-    fn fit_scale(scale: f32, work: RECT) -> f32 {
-        let room = (work.bottom - work.top) as f32 / H;
-        if room > 0.3 { scale.min(room) } else { scale }
-    }
-
     unsafe fn apply(hwnd: HWND, e: Effect) {
         unsafe {
             match e {
@@ -739,7 +817,12 @@ mod win {
                     }
                 }
                 Effect::Forget => forget_history(),
-                Effect::Resize => resize(hwnd),
+                Effect::Resize => resize(hwnd, false),
+                Effect::Reshape => resize(hwnd, true),
+                Effect::Maximize => {
+                    ShowWindow(hwnd, if IsZoomed(hwnd) != 0 { SW_RESTORE } else { SW_MAXIMIZE });
+                    save_place(hwnd);
+                }
                 Effect::Rates => {
                     if let Some(p) = with(|a| a.ui.prefs()) {
                         save_prefs(p);
@@ -892,32 +975,6 @@ mod win {
                         a.wake(hwnd);
                     });
                 }
-                WM_MOUSEMOVE if with(|a| a.sizing.is_some()) == Some(true) => {
-                    let Some(Some((edge, mut r, from))) = with(|a| a.sizing) else { return 0 };
-                    let mut m: POINT = zeroed();
-                    GetCursorPos(&mut m);
-                    let (dx, dy) = (m.x - from.x, m.y - from.y);
-                    match edge {
-                        HTLEFT | HTTOPLEFT | HTBOTTOMLEFT => r.left += dx,
-                        HTRIGHT | HTTOPRIGHT | HTBOTTOMRIGHT => r.right += dx,
-                        _ => {}
-                    }
-                    match edge {
-                        HTTOP | HTTOPLEFT | HTTOPRIGHT => r.top += dy,
-                        HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => r.bottom += dy,
-                        _ => {}
-                    }
-                    let s = keep_shape(hwnd, edge, &mut r);
-                    with(|a| {
-                        a.scale = s;
-                        a.ui.mark_all();
-                    });
-                    SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
-                    with(|a| {
-                        a.render(hwnd);
-                        a.wake(hwnd);
-                    });
-                }
                 WM_MOUSEMOVE => {
                     let (x, y) = point(lp);
                     with(|a| {
@@ -971,28 +1028,37 @@ mod win {
                         scroll(hwnd, notches);
                     }
                 }
-                WM_NCHITTEST => return border(hwnd, lp).unwrap_or(HTCLIENT) as LRESULT,
-                // Windows ne redimensionne pas une fenêtre sans cadre : Calco suit la souris lui même.
-                WM_NCLBUTTONDOWN if (HTLEFT..=HTBOTTOMRIGHT).contains(&(wp as u32)) => {
-                    let (mut r, mut m): (RECT, POINT) = (zeroed(), zeroed());
-                    GetWindowRect(hwnd, &mut r);
-                    GetCursorPos(&mut m);
-                    with(|a| a.sizing = Some((wp as u32, r, m)));
-                    SetForegroundWindow(hwnd);
-                    SetCapture(hwnd);
-                }
-                WM_CAPTURECHANGED => {
-                    let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-                    let done = with(|a| {
-                        a.sizing.take()?;
-                        a.ui.set_size((a.scale * 9600.0 / dpi).round() as u32);
-                        save_prefs(a.ui.prefs());
-                        a.wake(hwnd);
-                        Some(())
-                    });
-                    if done.flatten().is_some() {
-                        save_place(hwnd);
+                WM_NCHITTEST => {
+                    if let Some(edge) = border(hwnd, lp) {
+                        return edge as LRESULT;
                     }
+                    // Le haut de la fenêtre la déplace. Windows gère alors le double clic et le collage sur un bord.
+                    let mut m = POINT { x: (lp as i16) as i32, y: ((lp >> 16) as i16) as i32 };
+                    ScreenToClient(hwnd, &mut m);
+                    let bar = with(|a| a.ui.is_drag_zone(m.x as f32 / a.scale, m.y as f32 / a.scale));
+                    return if bar == Some(true) { HTCAPTION } else { HTCLIENT } as LRESULT;
+                }
+                // Calco dessine toute la fenêtre : Windows n'ajoute ni cadre ni fond.
+                WM_NCCALCSIZE | WM_NCPAINT => {}
+                WM_ERASEBKGND => return 1,
+                WM_NCACTIVATE => return DefWindowProcW(hwnd, msg, wp, -1),
+                WM_PAINT if with(|a| a.full) == Some(true) => {
+                    let mut p: PAINTSTRUCT = zeroed();
+                    BeginPaint(hwnd, &mut p);
+                    EndPaint(hwnd, &p);
+                    with(|a| {
+                        a.ui.mark_all();
+                        a.render(hwnd);
+                        a.wake(hwnd);
+                    });
+                }
+                WM_GETMINMAXINFO => {
+                    let (r, at) = full_area(hwnd);
+                    let k = base(hwnd) * SIZES.0 as f32 / 100.0;
+                    let i = &mut *(lp as *mut MINMAXINFO);
+                    i.ptMaxPosition = at;
+                    i.ptMaxSize = POINT { x: r.right - r.left, y: r.bottom - r.top };
+                    i.ptMinTrackSize = POINT { x: (W * k).round() as i32, y: (LOW * k).round() as i32 };
                 }
                 WM_EXITSIZEMOVE => save_place(hwnd),
                 WM_CHAR => {
@@ -1034,6 +1100,7 @@ mod win {
                     VK_0 | VK_NUMPAD0 if down(VK_CONTROL) => act(hwnd, |u| u.act(Act::NormalSize)),
                     VK_DELETE => act(hwnd, |u| u.act(Act::Delete)),
                     VK_F1 => act(hwnd, |u| u.act(Act::Help)),
+                    VK_F11 => act(hwnd, |u| u.act(Act::Maximize)),
                     VK_LEFT => act(hwnd, |u| u.act(Act::Left)),
                     VK_RIGHT => act(hwnd, |u| u.act(Act::Right)),
                     VK_F9 => act(hwnd, |u| u.act(Act::Sign)),
@@ -1051,26 +1118,22 @@ mod win {
                     }
                     _ => {}
                 },
-                WM_SIZE => {
-                    with(|a| {
-                        if wp == SIZE_MINIMIZED as usize {
-                            a.sleep(hwnd);
-                        } else {
-                            a.ui.mark_all();
-                            a.wake(hwnd);
-                        }
-                    });
+                WM_SIZE if wp == SIZE_MINIMIZED as usize => {
+                    with(|a| a.sleep(hwnd));
+                }
+                WM_SIZE => refit(hwnd),
+                // L'écran a changé de définition : Calco reste dedans.
+                WM_DISPLAYCHANGE if IsZoomed(hwnd) == 0 && IsIconic(hwnd) == 0 => {
+                    let (mut r, work): (RECT, _) = (zeroed(), work_area(hwnd));
+                    GetWindowRect(hwnd, &mut r);
+                    let (w, h) = fit_screen((r.right - r.left) as f32, (r.bottom - r.top) as f32, work);
+                    let (x, y) = keep_inside(r.left, r.top, w, h, work);
+                    SetWindowPos(hwnd, null_mut(), x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
                 }
                 WM_DPICHANGED => {
                     let r = &*(lp as *const RECT);
-                    SetWindowPos(hwnd, null_mut(), r.left, r.top, 0, 0, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOSIZE);
-                    let work = work_area(hwnd);
-                    with(|a| {
-                        a.scale = wanted_scale((wp & 0xffff) as u32, a.ui.prefs().size, work);
-                        a.ui.mark_all();
-                        a.render(hwnd);
-                        a.wake(hwnd);
-                    });
+                    SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    refit(hwnd);
                 }
                 WM_DESTROY => {
                     save_place(hwnd);

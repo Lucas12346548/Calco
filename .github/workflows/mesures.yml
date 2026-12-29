@@ -8,7 +8,7 @@ permissions:
 jobs:
   essais:
     runs-on: windows-latest
-    timeout-minutes: 48
+    timeout-minutes: 65
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
@@ -27,6 +27,10 @@ jobs:
         if: always()
         timeout-minutes: 18
         run: ./essais/fonctions.ps1
+      - shell: pwsh
+        if: always()
+        timeout-minutes: 14
+        run: ./essais/fenetre.ps1
       - shell: pwsh
         if: always()
         timeout-minutes: 9

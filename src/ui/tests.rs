@@ -13,15 +13,17 @@ fn settle(ui: &mut Ui) {
 #[test]
 fn zones_et_robustesse() {
     let fonts = Fonts::load();
-    for s in [0.75f32, 1.25] {
-        let (w, h) = ((W * s).round() as i32, (H * s).round() as i32);
+    // Taille de base, écran très large, très haut, et tout petit.
+    for (s, lw, lh) in [(0.75f32, W, H), (1.25, W, H), (0.6, 1032.0, H), (0.6, W, 1100.0), (0.8, 760.0, LOW), (0.7, 520.0, 700.0)] {
+        let (w, h) = ((lw * s).round() as i32, (lh * s).round() as i32);
         let (mut a, mut b) = (vec![0; (w * h) as usize], vec![0; (w * h) as usize]);
         let mut ui = Ui::new();
         ui.set_can_update(true);
+        ui.set_view(w as f32 / s, h as f32 / s, lw == 1032.0);
         let mut seed = 7u64;
-        for i in 0..3000 {
+        for i in 0..2000 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            let (x, y) = ((seed >> 40) as f32 % W, (seed >> 20 & 0xffff) as f32 % H);
+            let (x, y) = ((seed >> 40) as f32 % lw, (seed >> 20 & 0xffff) as f32 % lh);
             match seed >> 58 {
                 0..=2 => {
                     ui.wheel((seed % 5) as f32 - 2.0);
@@ -65,11 +67,17 @@ fn zones_et_robustesse() {
                 }
             }
             ui.tick(0.016);
-            ui.draw_changes(&mut Canvas::new(&mut a, w, h, s, &fonts));
+            // Une fois sur deux par bandes, comme en plein écran.
+            if i % 2 == 0 {
+                ui.draw_changes(&mut Canvas::new(&mut a, w, h, s, &fonts));
+            } else {
+                let mut band = vec![0; (w * 50) as usize];
+                bands(&mut ui, &mut band, &mut a, (w, h), 50, s, &fonts);
+            }
             if i % 3 == 0 {
                 ui.draw(&mut Canvas::new(&mut b, w, h, s, &fonts));
                 if let Some(p) = a.iter().zip(&b).position(|(x, y)| x != y) {
-                    panic!("étape {i}, échelle {s} : pixel {},{} différent, op {}, sci {}, conv {} {}, panneau {} {}, survol {:?}, tip {}", p as i32 % w, p as i32 / w, seed >> 58, ui.sci, ui.conv.open, ui.conv.t, ui.panel_open, ui.panel, ui.hover, ui.tip);
+                    panic!("étape {i}, échelle {s}, {lw} x {lh}, défile {} sur {}, {:x} au lieu de {:x}, {} : pixel {},{} différent, op {}, sci {}, conv {} {}, panneau {} {}, survol {:?}, tip {}", ui.scroll, ui.max_scroll(), a[p], b[p], match ui.kind { Panel::History => "historique", Panel::Themes => "thèmes", Panel::Settings => "réglages", Panel::Notes => "notes", Panel::Help => "aide", _ => "choix" }, p as i32 % w, p as i32 / w, seed >> 58, ui.sci, ui.conv.open, ui.conv.t, ui.panel_open, ui.panel, ui.hover, ui.tip);
                 }
             }
         }
@@ -97,6 +105,170 @@ fn zone_du_survol() {
     assert_eq!(r.len(), 1);
     let r = r[0];
     assert!((r[2] - r[0]) * (r[3] - r[1]) < 6000, "{r:?}");
+}
+
+/// Recolle une image dessinée par bandes.
+fn bands(ui: &mut Ui, band: &mut [u32], out: &mut [u32], (w, h): (i32, i32), rows: i32, s: f32, fonts: &Fonts) {
+    ui.draw_bands(band, w, h, rows, s, fonts, |band, [x0, y0, x1, y1], first| {
+        for y in y0..y1 {
+            let (to, from) = ((y * w) as usize, ((y - first) * w) as usize);
+            out[to + x0 as usize..to + x1 as usize].copy_from_slice(&band[from + x0 as usize..from + x1 as usize]);
+        }
+    });
+}
+
+/// Des centaines de formes : rien ne se touche, rien ne sort, chaque bouton répond là où il est dessiné.
+#[test]
+fn toutes_les_formes() {
+    let shapes = (0..40).flat_map(|i| (0..40).map(move |j| (180.0 + i as f32 * 97.0, 230.0 + j as f32 * 61.0)));
+    for (pw, ph) in shapes {
+        for base in [1.0f32, 1.5] {
+            let s = scale_for(pw, ph, base);
+            let (w, h) = (pw / s, ph / s);
+            assert!(w > W - 0.01 && h > LOW - 0.01, "{pw} x {ph} : {w} x {h}");
+            // Le texte n'est jamais plus petit que nécessaire.
+            assert!(s >= base.min(pw / W).min(ph / LOW) - 0.001 && s >= (pw / W).min(ph / H) - 0.001);
+            for (science, convert) in [(false, false), (true, false), (false, true)] {
+                let mut ui = Ui::new();
+                ui.set_prefs(Prefs { science, ..Prefs::default() }, false);
+                if convert {
+                    ui.act(Act::Convert);
+                }
+                ui.set_view(w, h, false);
+                let shown: Vec<&Key> = ui.keys.iter().filter(|k| !k.sci || science).collect();
+                for (i, a) in shown.iter().enumerate() {
+                    let [x, y, kw, kh] = a.r;
+                    assert!(x >= 0.0 && x + kw <= w && y >= 0.0 && y + kh <= h - 12.0, "{pw} x {ph} : {:?} sort", a.act);
+                    assert!(kw > 27.0 && kh > 26.0, "{pw} x {ph} : {:?} trop petit, {kw} x {kh}", a.act);
+                    assert_eq!(ui.hit(x + kw / 2.0, y + kh / 2.0), Some(a.act));
+                    assert!(a.style == Style::Icon || !overlap(grow(a.r, -0.5), ui.display()));
+                    assert!(a.style == Style::Icon || !ui.wide() || !overlap(grow(a.r, -0.5), ui.panel_rect()));
+                    for b in &shown[i + 1..] {
+                        assert!(!overlap(grow(a.r, -0.5), grow(b.r, -0.5)), "{pw} x {ph} : {:?} et {:?} se touchent", a.act, b.act);
+                    }
+                }
+                // L'affichage reste entre la barre et le clavier.
+                assert!(194.0 + ui.drop() <= ui.panel_y() + 0.01);
+                assert_eq!(ui.panel_open, ui.wide());
+            }
+        }
+    }
+    assert_eq!((scale_for(340.0, 580.0, 1.0), scale_for(425.0, 725.0, 1.25), scale_for(1920.0, 1040.0, 1.0)), (1.0, 1.25, 1040.0 / 580.0));
+    // Plus basse : le texte garde sa taille.
+    assert_eq!(scale_for(340.0, 500.0, 1.0), 1.0);
+}
+
+/// Dans une fenêtre large, l'historique reste ouvert à droite et le clavier marche toujours.
+#[test]
+fn fenetre_large() {
+    let mut ui = Ui::new();
+    ui.set_view(1000.0, H, false);
+    settle(&mut ui);
+    let k = |ui: &Ui, a: Act| ui.keys.iter().find(|k| k.act == a).map(|k| (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0)).unwrap();
+    let type_in = |ui: &mut Ui, keys: &str| {
+        for c in keys.chars() {
+            let (x, y) = k(ui, if c == '=' { Act::Equals } else { Act::Ch(c) });
+            click(ui, x, y);
+        }
+    };
+    type_in(&mut ui, "7×8=");
+    assert_eq!((shown(&ui).as_str(), ui.history.len()), ("56", 1));
+    // Un calcul de la liste se reprend d'un clic, sans fermer la liste.
+    type_in(&mut ui, "1+");
+    ui.act(Act::Clear);
+    let (x, y) = (ui.left() + 100.0, ui.list_y() + 30.0);
+    click(&mut ui, x, y);
+    assert_eq!((shown(&ui).as_str(), ui.panel_open), ("56", true));
+    // Les réglages prennent la place de l'historique, le clavier répond toujours, Échap ramène l'historique.
+    for a in [Act::Settings, Act::Themes, Act::Help] {
+        ui.act(a);
+        settle(&mut ui);
+        assert!(ui.opened() && ui.has_list());
+        type_in(&mut ui, "9");
+        ui.escape();
+        settle(&mut ui);
+        assert!(!ui.opened() && !ui.has_list() && ui.panel_open && ui.kind == Panel::History && ui.settings.is_none() && ui.sheet.is_none());
+    }
+    // Échap efface ensuite le calcul.
+    ui.escape();
+    assert!(ui.ed.expr.is_empty() && ui.panel_open);
+    // Un réglage se clique à sa place.
+    ui.act(Act::Settings);
+    settle(&mut ui);
+    let [x, y, w, h] = ui.placed(ui.settings_rows().0[2].unwrap().1);
+    let x = x + ui.left();
+    assert_eq!((click(&mut ui, x + w / 2.0, y + h / 2.0), ui.prefs().animations), (Effect::Save, false));
+    // Rétrécie avec un réglage ouvert : il reste, par dessus le clavier. Sans réglage ouvert, le clavier revient.
+    ui.set_view(W, H, false);
+    assert!(ui.opened() && ui.kind == Panel::Settings);
+    ui.escape();
+    settle(&mut ui);
+    assert!(!ui.panel_open);
+    ui.set_view(900.0, H, false);
+    ui.set_view(W, H, false);
+    assert!(!ui.panel_open && !ui.is_drag_zone(320.0, 20.0));
+    type_in(&mut ui, "5");
+    // Les boutons de la fenêtre.
+    for a in [Act::Minimize, Act::Maximize, Act::Close] {
+        let (x, y) = k(&ui, a);
+        assert_eq!(click(&mut ui, x, y), match a { Act::Minimize => Effect::Minimize, Act::Maximize => Effect::Maximize, _ => Effect::Close });
+    }
+    // En plein écran, Ctrl et plus ne fait rien, Ctrl et moins rend la fenêtre.
+    ui.set_view(1032.0, H, true);
+    assert_eq!((ui.act(Act::Larger), ui.act(Act::Smaller), ui.act(Act::NormalSize)), (Effect::None, Effect::Maximize, Effect::Maximize));
+    ui.set_view(W, H, false);
+    assert_eq!(ui.act(Act::NormalSize), Effect::Reshape);
+}
+
+/// Le convertisseur, les nouveautés et la correction à la souris suivent la fenêtre.
+#[test]
+fn formes_et_outils() {
+    for (w, h) in [(W, LOW), (W, 1200.0), (640.0, H), (1300.0, H), (700.0, 900.0)] {
+        let mut ui = Ui::new();
+        ui.set_view(w, h, false);
+        ui.act(Act::Convert);
+        press(&mut ui, "10");
+        draw(&mut ui);
+        let (cw, dy) = (ui.cw(), ui.drop());
+        assert_eq!(ui.hit(cw - 30.0, 60.0 + dy), Some(Act::Swap));
+        assert_eq!(ui.hit(cw - 60.0, 166.0 + dy), Some(Act::Copy));
+        assert_eq!(ui.hit(cw - 60.0, 108.0 + dy), Some(Act::Caret));
+        // Choisir le poids, puis des grammes.
+        click(&mut ui, 60.0, 60.0 + dy);
+        settle(&mut ui);
+        let [x, y, pw, ph] = ui.placed(Ui::pick(2));
+        let x = x + ui.left();
+        click(&mut ui, x + pw / 2.0, y + ph / 2.0);
+        settle(&mut ui);
+        assert!(ui.conv.kind == 2 && !ui.opened());
+        ui.act(Act::Convert);
+        // La souris place le curseur, C montre Annuler.
+        press(&mut ui, "C12+34");
+        draw(&mut ui);
+        let (x, y) = (ui.text_x.get() + 2.0, 130.0 + ui.drop());
+        click(&mut ui, x, y);
+        press(&mut ui, "9");
+        assert_eq!(shown(&ui), "912+34", "{w} x {h}");
+        press(&mut ui, "C");
+        draw(&mut ui);
+        let [x, y, ..] = ui.undo_rect();
+        let y = y + 10.0 + ui.drop();
+        click(&mut ui, x + 10.0, y);
+        assert_eq!(shown(&ui), "912+34", "{w} x {h}");
+        // Les nouveautés restent dans la fenêtre, même si elle change de forme.
+        ui.show_notes(&notes::read(notes::SOURCE));
+        settle(&mut ui);
+        ui.wheel(-9999.0);
+        settle(&mut ui);
+        for (w, h) in [(W, LOW), (1300.0, H), (w, h)] {
+            ui.set_view(w, h, false);
+            let find = |a: Act| (0..h as i32 / 4).flat_map(|y| (0..w as i32 / 4).map(move |x| (x as f32 * 4.0, y as f32 * 4.0))).any(|(x, y)| ui.hit(x, y) == Some(a));
+            assert!(find(Act::Understood) && find(Act::Dismiss) && find(Act::Close));
+        }
+        ui.escape();
+        settle(&mut ui);
+        assert!(ui.modal.is_none());
+    }
 }
 
 fn click(ui: &mut Ui, x: f32, y: f32) -> Effect {
@@ -226,7 +398,7 @@ fn fenetre_des_nouveautes() {
         ui.paste("12+3");
         click(&mut ui, 50.0, 540.0);
         assert!(ui.ed.expr.is_empty() && !ui.panel_open && ui.notes_open(), "{how}");
-        assert_eq!(click(&mut ui, W - 60.0, 20.0), Effect::Minimize);
+        assert_eq!(click(&mut ui, W - 80.0, 20.0), Effect::Minimize);
         if news.len() > 1 {
             assert!(ui.wheel(-2.0) && ui.wheel(-9999.0) && !ui.wheel(-1.0) && ui.wheel(9999.0), "{how}");
         }
@@ -313,7 +485,8 @@ fn shown(ui: &Ui) -> String {
 }
 fn draw(ui: &mut Ui) {
     settle(ui);
-    ui.draw(&mut Canvas::new(&mut vec![0; (W * H) as usize], W as i32, H as i32, 1.0, &Fonts::load()));
+    let (w, h) = (ui.w as i32, ui.h as i32);
+    ui.draw(&mut Canvas::new(&mut vec![0; (w * h) as usize], w, h, 1.0, &Fonts::load()));
 }
 
 /// Corriger au milieu, au clavier et à la souris.
@@ -394,7 +567,8 @@ fn annuler() {
     press(&mut ui, "ZZ7Y");
     assert_eq!(shown(&ui), "15×7");
     // Le bouton Annuler arrive après C, et part à la frappe suivante.
-    let at = (UNDO[0] + 10.0, UNDO[1] + 10.0);
+    let [ux, uy, ..] = ui.undo_rect();
+    let at = (ux + 10.0, uy + 10.0);
     assert_ne!(ui.hit(at.0, at.1), Some(Act::Undo));
     press(&mut ui, "C");
     draw(&mut ui);
@@ -615,7 +789,7 @@ fn taille() {
     };
     for (a, want) in [(Act::Larger, 110), (Act::Larger, 120), (Act::Smaller, 110), (Act::NormalSize, 100), (Act::Smaller, 90)] {
         let (x, y) = at(&ui, a);
-        assert_eq!((click(&mut ui, x, y), ui.prefs().size), (Effect::Resize, want));
+        assert_eq!((click(&mut ui, x, y), ui.prefs().size), (if a == Act::NormalSize { Effect::Reshape } else { Effect::Resize }, want));
     }
     ui.set_size(137);
     ui.act(Act::Smaller);

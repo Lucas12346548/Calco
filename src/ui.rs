@@ -15,24 +15,25 @@ mod notes_view;
 mod convert;
 mod settings;
 
+/// Taille de base. La vraie taille est dans `Ui::w` et `Ui::h`.
 pub const W: f32 = 340.0;
 pub const H: f32 = 580.0;
+/// Plus petite hauteur : le clavier s'est tassé, le texte garde sa taille.
+pub const LOW: f32 = 490.0;
+/// À partir de cette largeur, l'historique et les réglages restent ouverts à droite du clavier.
+pub const WIDE: f32 = 2.0 * W;
 const RADIUS: f32 = 14.0;
 const PAD: f32 = 14.0;
+/// Bas de l'affichage et haut du clavier, à la hauteur de base.
 const PANEL_Y: f32 = 198.0;
 /// Haut des paramètres : ils prennent toute la fenêtre sous la barre.
 const SETTINGS_Y: f32 = 46.0;
 /// Hauteur de l'en-tête d'un panneau.
 const HEAD: f32 = 48.0;
-const DISPLAY: [f32; 4] = [0.0, 44.0, W, PANEL_Y - 44.0];
-const ICONS: [f32; 4] = [0.0, 0.0, W, 48.0];
-const FULL: [f32; 4] = [0.0, 0.0, W, H];
 const ITEM_H: f32 = 62.0;
 const HISTORY_MAX: usize = 50;
 const BIG: f32 = 56.0;
 const SMALL: f32 = 19.0;
-/// Bouton « Annuler », après la touche C.
-const UNDO: [f32; 4] = [W - PAD - 96.0, 164.0, 96.0, 29.0];
 /// Retours en arrière gardés.
 const UNDO_MAX: usize = 60;
 
@@ -100,6 +101,8 @@ pub enum Act {
     Dismiss,
     Pin,
     Minimize,
+    /// Plein écran, ou retour à la taille d'avant.
+    Maximize,
     Close,
     ForgetAll,
     Copy,
@@ -127,8 +130,11 @@ pub enum Effect {
     Forget,
     /// Garder les réglages et changer la taille de la fenêtre.
     Resize,
+    /// Reprendre la taille et la forme de base.
+    Reshape,
     Pin(bool),
     Minimize,
+    Maximize,
     Close,
 }
 
@@ -226,6 +232,11 @@ enum Panel {
 }
 
 pub struct Ui {
+    /// Taille de la fenêtre, en unités logiques.
+    w: f32,
+    h: f32,
+    /// En plein écran : pas de coins ronds.
+    full: bool,
     pub ed: Editor,
     keys: Vec<Key>,
     history: Vec<(String, Val)>,
@@ -320,13 +331,20 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
+/// Pixels par unité logique pour une fenêtre de cette taille. `base` est l'échelle de Windows.
+/// Une grande fenêtre grossit tout. Une petite tasse d'abord le clavier, puis rapetisse le texte.
+pub fn scale_for(w: f32, h: f32, base: f32) -> f32 {
+    let fit = (w / W).min(h / H);
+    if fit >= base { fit } else { fit.max(base.min(w / W).min(h / LOW)) }
+}
+
 fn grow(r: [f32; 4], m: f32) -> [f32; 4] {
     [r[0] - m, r[1] - m, r[2] + 2.0 * m, r[3] + 2.0 * m]
 }
 /// Force de la vague sur une touche, `t` secondes après le signe égal.
-fn wave_on(k: &Key, eq: (f32, f32), t: f32) -> f32 {
+fn wave_on(k: &Key, eq: (f32, f32), t: f32, reach: f32) -> f32 {
     let far = ((k.r[0] + k.r[2] / 2.0 - eq.0).powi(2) + (k.r[1] + k.r[3] / 2.0 - eq.1).powi(2)).sqrt();
-    let near = 1.0 - (far - t / WAVE * 480.0).abs() / 70.0;
+    let near = 1.0 - (far - t / WAVE * reach).abs() / 70.0;
     near.max(0.0) * (1.0 - t / WAVE)
 }
 fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
@@ -370,8 +388,9 @@ impl Ui {
         for (i, a) in [Act::History, Act::Themes, Act::Pin, Act::Settings, Act::Convert].into_iter().enumerate() {
             add(a, [8.0 + 33.0 * i as f32, 8.0, 32.0, 30.0], Style::Icon, false);
         }
-        add(Act::Minimize, [W - 80.0, 8.0, 34.0, 30.0], Style::Icon, false);
-        add(Act::Close, [W - 44.0, 8.0, 34.0, 30.0], Style::Icon, false);
+        for a in [Act::Minimize, Act::Maximize, Act::Close] {
+            add(a, [0.0; 4], Style::Icon, false);
+        }
 
         // Les places des touches viennent de `place`.
         for a in [Act::Science, Act::Ch('√'), Act::Ch('²'), Act::Ch('^'), Act::Ch('π'), Act::Back] {
@@ -400,6 +419,9 @@ impl Ui {
             add(a, [0.0; 4], style, false);
         }
         let mut ui = Self {
+            w: W,
+            h: H,
+            full: false,
             ed: Editor::default(),
             keys,
             history: Vec::new(),
@@ -457,21 +479,95 @@ impl Ui {
             checked: String::new(),
             pill: 0.0,
             pill_hover: 0.0,
-            dirty: [FULL; 16],
+            dirty: [[0.0, 0.0, W, H]; 16],
             dirty_n: 1,
         };
         ui.place();
         ui
     }
 
+    /// Donne sa taille à la fenêtre, en unités logiques. Tout se replace.
+    pub fn set_view(&mut self, w: f32, h: f32, full: bool) {
+        let was = self.wide();
+        (self.w, self.h, self.full) = (w.max(W), h.max(1.0), full);
+        match (was, self.wide()) {
+            (false, true) => {
+                // Rien n'était ouvert : l'historique prend la place à droite.
+                if !self.panel_open {
+                    self.open(Panel::History);
+                    self.panel_t = 9.0;
+                }
+                self.panel = 1.0;
+            }
+            (true, false) if self.kind == Panel::History => {
+                self.panel_open = false;
+                self.panel = 0.0;
+            }
+            _ => {}
+        }
+        self.scroll_to = self.scroll_to.min(self.max_scroll());
+        self.scroll = self.scroll.min(self.max_scroll());
+        if let Some(m) = &mut self.modal {
+            m.set_view(self.w, self.h);
+        }
+        self.set_hover(None);
+        self.place();
+        self.mark_all();
+    }
+    /// Assez large pour montrer le clavier et une liste côte à côte.
+    fn wide(&self) -> bool {
+        self.w >= WIDE
+    }
+    /// Largeur du calcul et du clavier.
+    fn cw(&self) -> f32 {
+        if self.wide() { self.w - W } else { self.w }
+    }
+    /// Hauteur ajoutée à l'affichage dans une fenêtre haute. Le clavier prend le reste.
+    fn extra(&self) -> f32 {
+        ((self.h - H) * 0.35).clamp(0.0, 140.0)
+    }
+    /// Descente du calcul : il reste près du clavier.
+    fn drop(&self) -> f32 {
+        if self.conv.open { self.extra() * 0.5 } else { self.extra() }
+    }
+    fn panel_y(&self) -> f32 {
+        PANEL_Y + self.extra()
+    }
+    fn display(&self) -> [f32; 4] {
+        [0.0, 44.0, self.cw(), self.panel_y() - 44.0]
+    }
+    fn icons(&self) -> [f32; 4] {
+        [0.0, 0.0, self.w, 48.0]
+    }
+    fn full(&self) -> [f32; 4] {
+        [0.0, 0.0, self.w, self.h]
+    }
+    fn keyboard(&self) -> [f32; 4] {
+        [0.0, self.panel_y(), self.cw(), self.h - self.panel_y()]
+    }
+    /// Bouton « Annuler », après la touche C. Il descend avec le calcul.
+    fn undo_rect(&self) -> [f32; 4] {
+        [self.cw() - PAD - 96.0, 164.0, 96.0, 29.0]
+    }
+    /// Distance parcourue par la vague du signe égal.
+    fn reach(&self) -> f32 {
+        self.cw().hypot(self.h - self.panel_y()).max(480.0)
+    }
+
     /// Place les touches. Les fonctions scientifiques ajoutent deux rangées et tassent le clavier.
     fn place(&mut self) {
         let t = self.sci;
-        let fw = (W - 2.0 * PAD) / 6.0;
+        let (cw, more) = (self.cw(), self.extra());
+        let fw = (cw - 2.0 * PAD) / 6.0;
         let (gap, row) = (lerp(8.0, 6.5, t), lerp(38.0, 32.0, t));
-        let top = lerp(252.0, 304.0, t);
-        let (kw, kh) = ((W - 2.0 * PAD - 24.0) / 4.0, (564.0 - top - 4.0 * gap) / 5.0);
-        let y0 = lerp(206.0, 202.0, t);
+        let top = lerp(252.0, 304.0, t) + more;
+        let (kw, kh) = ((cw - 2.0 * PAD - 24.0) / 4.0, (self.h - 16.0 - top - 4.0 * gap) / 5.0);
+        let y0 = lerp(206.0, 202.0, t) + more;
+        for (i, a) in [Act::Close, Act::Maximize, Act::Minimize].into_iter().enumerate() {
+            if let Some(k) = self.keys.iter_mut().find(|k| k.act == a) {
+                k.r = [self.w - 37.0 - 29.0 * i as f32, 8.0, 29.0, 30.0];
+            }
+        }
         let (mut f, mut g) = (0, 0);
         for k in self.keys.iter_mut().filter(|k| k.style != Style::Icon) {
             if k.style == Style::Func {
@@ -507,15 +603,15 @@ impl Ui {
     }
     pub fn mark_all(&mut self) {
         self.dirty_n = 1;
-        self.dirty[0] = FULL;
+        self.dirty[0] = self.full();
     }
 
     /// Marque les touches éclairées par la vague.
     fn mark_wave(&mut self) {
-        let eq = self.eq_center();
+        let (eq, reach) = (self.eq_center(), self.reach());
         for i in 0..self.keys.len() {
             let k = &self.keys[i];
-            if k.style != Style::Icon && wave_on(k, eq, self.wave) > 0.0 {
+            if k.style != Style::Icon && wave_on(k, eq, self.wave, reach) > 0.0 {
                 let r = grow(k.r, 3.5);
                 self.mark(r);
             }
@@ -526,16 +622,34 @@ impl Ui {
     }
     /// Haut du panneau ouvert.
     fn top(&self) -> f32 {
-        if matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Help) { SETTINGS_Y } else { PANEL_Y }
+        if self.wide() || matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Help) { SETTINGS_Y } else { self.panel_y() }
     }
     fn list_y(&self) -> f32 {
         self.top() + HEAD
     }
     fn panel_rect(&self) -> [f32; 4] {
-        [0.0, self.top(), W, H - self.top()]
+        let x = if self.wide() { self.cw() } else { 0.0 };
+        [x, self.top(), self.w - x, self.h - self.top()]
+    }
+    /// Bord gauche du contenu d'un panneau. Il garde sa largeur, au milieu.
+    fn left(&self) -> f32 {
+        let [x, _, w, _] = self.panel_rect();
+        x + (w - W) / 2.0
+    }
+    /// Demande de redessiner une zone d'un panneau.
+    fn mark_in(&mut self, r: [f32; 4]) {
+        self.mark([r[0] + self.left(), r[1], r[2], r[3]]);
+    }
+    /// Quelque chose est ouvert par dessus l'historique toujours visible des fenêtres larges.
+    fn opened(&self) -> bool {
+        self.panel_open && !(self.wide() && self.kind == Panel::History)
+    }
+    /// Le panneau cache cette hauteur du clavier.
+    fn covers(&self, y: f32) -> bool {
+        self.panel_open && !self.wide() && y >= self.top()
     }
     fn list_h(&self) -> f32 {
-        H - self.list_y() - 8.0
+        (self.h - self.list_y() - 8.0).max(20.0)
     }
     fn content_h(&self) -> f32 {
         match self.kind {
@@ -549,8 +663,8 @@ impl Ui {
     fn max_scroll(&self) -> f32 {
         (self.content_h() - self.list_h()).max(0.0)
     }
-    fn forget_rect() -> [f32; 4] {
-        [W - PAD - 66.0, PANEL_Y + 8.0, 70.0, 32.0]
+    fn forget_rect(&self) -> [f32; 4] {
+        [W - PAD - 66.0, self.top() + 8.0, 70.0, 32.0]
     }
     fn return_rect(&self) -> Option<[f32; 4]> {
         let arrow = !matches!(self.kind, Panel::History | Panel::Themes) || (self.kind == Panel::Themes && self.from_settings);
@@ -586,7 +700,7 @@ impl Ui {
     }
     /// La fenêtre a pris cette taille : avec la souris, ou parce que l'écran n'a pas plus de place.
     pub fn set_size(&mut self, percent: u32) {
-        self.prefs.size = percent.clamp(SIZES.0, SIZES.1);
+        self.prefs.size = percent.clamp(SIZES.0 / 2, 9 * SIZES.1);
         self.mark_panel();
     }
     /// Windows vient de passer en clair ou en sombre.
@@ -656,7 +770,7 @@ impl Ui {
     /// Montre les nouveautés au dessus de Calco. Sans note, rien ne s'ouvre.
     pub fn show_notes(&mut self, news: &[Release]) {
         if !news.is_empty() {
-            self.modal = Some(Box::new(Modal::new(news)));
+            self.modal = Some(Box::new(Modal::new(news, self.w, self.h)));
             self.mark_all();
             self.set_hover(None);
             self.down = None;
@@ -680,7 +794,7 @@ impl Ui {
         self.news.is_some() && matches!(self.phase, Phase::Ready | Phase::Downloading(_) | Phase::Installing | Phase::Failed)
     }
     fn pill_rect() -> [f32; 4] {
-        [176.0, 9.0, 82.0, 28.0]
+        [176.0, 9.0, 66.0, 28.0]
     }
 
     /// Dernier calcul, sur une ligne.
@@ -701,27 +815,29 @@ impl Ui {
 
     fn hit(&self, x: f32, y: f32) -> Option<Act> {
         if let Some(m) = self.modal.as_ref().filter(|m| m.open) {
-            // Derrière la fenêtre des nouveautés, seuls Réduire et Fermer répondent.
-            let bar = || self.keys.iter().find(|k| matches!(k.act, Act::Minimize | Act::Close) && inside(k.r, x, y)).map(|k| k.act);
+            // Derrière la fenêtre des nouveautés, seuls les boutons de la fenêtre répondent.
+            let bar = || self.keys.iter().find(|k| matches!(k.act, Act::Minimize | Act::Maximize | Act::Close) && inside(k.r, x, y)).map(|k| k.act);
             return m.hit(x, y).or_else(bar);
         }
         if self.pill_shown() && matches!(self.phase, Phase::Ready | Phase::Failed) && inside(Self::pill_rect(), x, y) {
             return Some(Act::Update);
         }
-        let covered = self.panel_open && y >= self.top();
-        if !covered {
+        let [px, py, ..] = self.panel_rect();
+        if !(self.panel_open && y >= py && x >= px) {
             if let Some(k) = self.keys.iter().find(|k| (!k.sci || self.prefs.science) && inside(k.r, x, y)) {
                 return Some(k.act);
             }
+            let y = y - self.drop();
             return if self.conv.open { self.hit_convert(x, y) } else { self.hit_display(x, y) };
         }
+        let x = x - self.left();
         if self.return_rect().is_some_and(|r| inside(r, x, y)) {
             return Some(Act::Return);
         }
-        if self.kind == Panel::History && !self.history.is_empty() && inside(Self::forget_rect(), x, y) {
+        if self.kind == Panel::History && !self.history.is_empty() && inside(self.forget_rect(), x, y) {
             return Some(Act::ForgetAll);
         }
-        if y < self.list_y() || y >= H - 8.0 {
+        if y < self.list_y() || y >= self.h - 8.0 {
             return None;
         }
         let ly = y - self.list_y() + self.scroll;
@@ -739,10 +855,10 @@ impl Ui {
     }
 
     fn hit_display(&self, x: f32, y: f32) -> Option<Act> {
-        if !inside([PAD, 60.0, W - 2.0 * PAD, 134.0], x, y) {
+        if !inside([PAD, 60.0, self.cw() - 2.0 * PAD, 134.0], x, y) {
             return None;
         }
-        if self.can_undo_clear() && inside(UNDO, x, y) {
+        if self.can_undo_clear() && inside(self.undo_rect(), x, y) {
             return Some(Act::Undo);
         }
         if !self.top.is_empty() && y < 98.0 {
@@ -764,7 +880,7 @@ impl Ui {
         if let Some(m) = self.modal.as_ref().filter(|m| m.open) {
             return y < 60.0 && self.hit(x, y).is_none() && !m.covers(x, y);
         }
-        y < 60.0 && self.hit(x, y).is_none() && !(self.panel_open && y >= self.top())
+        y < 60.0 && self.hit(x, y).is_none() && !(self.panel_open && y >= self.top() && x >= self.panel_rect()[0])
     }
 
     /// Renvoie vrai si l'élément survolé a changé. Sinon, rien à redessiner.
@@ -787,19 +903,19 @@ impl Ui {
                 self.mark(r);
             }
             match a {
-                Some(Act::Undo | Act::Reopen | Act::Kinds | Act::Swap | Act::Side(_)) => self.mark(DISPLAY),
+                Some(Act::Undo | Act::Reopen | Act::Kinds | Act::Swap | Act::Side(_)) => self.mark(self.display()),
                 Some(Act::Kind(i) | Act::Unit(i)) => {
                     let r = self.placed(Self::pick(i));
-                    self.mark(grow(r, 3.0));
+                    self.mark_in(grow(r, 3.0));
                 }
                 Some(Act::Item(i)) => {
                     let y = self.list_y() + i as f32 * ITEM_H - self.scroll;
-                    self.mark([0.0, y, W, ITEM_H]);
+                    self.mark_in([0.0, y, W, ITEM_H]);
                 }
-                Some(Act::ForgetAll) => self.mark(Self::forget_rect()),
+                Some(Act::ForgetAll) => self.mark_in(self.forget_rect()),
                 Some(Act::Return) => {
                     if let Some(r) = self.return_rect() {
-                        self.mark(r);
+                        self.mark_in(r);
                     }
                 }
                 _ => {}
@@ -856,7 +972,7 @@ impl Ui {
     pub fn escape(&mut self) -> Effect {
         self.act(if self.notes_open() {
             Act::Understood
-        } else if self.panel_open {
+        } else if self.opened() {
             Act::Return
         } else if self.conv.open && self.ed.expr.is_empty() {
             Act::Convert
@@ -866,7 +982,7 @@ impl Ui {
     }
     /// Touches du clavier qui changent de sens pendant un calcul d'heures : H et « : » écrivent « h ».
     pub fn letter(&self, c: char) -> Option<Act> {
-        let typing = self.ed.hours && !self.panel_open;
+        let typing = self.ed.hours && !self.opened();
         match c {
             'h' | 'H' if !typing => Some(Act::History),
             'h' | 'H' | ':' if typing => Some(Act::Ch(',')),
@@ -875,14 +991,14 @@ impl Ui {
     }
     /// Une liste est ouverte : les touches Début et Fin la font défiler.
     pub fn has_list(&self) -> bool {
-        self.notes_open() || self.panel_open
+        self.notes_open() || self.opened()
     }
 
     fn open(&mut self, kind: Panel) {
         if self.kind != kind || !self.panel_open {
             self.mark_panel();
-            // Un autre panneau repart du bas.
-            if self.kind != kind {
+            // Un autre panneau repart du bas. À droite d'une fenêtre large, seul le contenu change.
+            if self.kind != kind && !self.wide() {
                 self.panel = 0.0;
             }
             self.kind = kind;
@@ -902,9 +1018,12 @@ impl Ui {
         self.mark_all();
     }
     fn close(&mut self) {
+        if self.wide() {
+            return self.open(Panel::History);
+        }
         self.panel_open = false;
         self.set_hover(None);
-        self.mark(ICONS);
+        self.mark(self.icons());
     }
 
     pub fn act(&mut self, a: Act) -> Effect {
@@ -938,7 +1057,7 @@ impl Ui {
                     self.set_hover(None);
                     return Effect::None;
                 }
-                Act::Minimize | Act::Close => {}
+                Act::Minimize | Act::Maximize | Act::Close => {}
                 _ => return Effect::None,
             }
         }
@@ -949,7 +1068,7 @@ impl Ui {
         }
         if self.copied > 0.0 {
             self.copied = 0.0;
-            self.mark(DISPLAY);
+            self.mark(self.display());
         }
         if let Some(r) = self.hover.and_then(|h| self.tip_zone(h)) {
             self.tip = -1.0;
@@ -961,6 +1080,9 @@ impl Ui {
                 self.mark_panel();
                 return Effect::Save;
             }
+            // Le plein écran ne grandit plus. Le réduire rend la fenêtre d'avant.
+            Act::Larger if self.full => return Effect::None,
+            Act::Smaller | Act::NormalSize if self.full => return Effect::Maximize,
             Act::Smaller | Act::Larger | Act::NormalSize => {
                 // Par pas de dix, en retombant sur un compte rond.
                 let n = self.prefs.size;
@@ -968,8 +1090,8 @@ impl Ui {
                     Act::Smaller => n.saturating_sub(1) / 10 * 10,
                     Act::Larger => n / 10 * 10 + 10,
                     _ => 100,
-                });
-                return Effect::Resize;
+                }.clamp(SIZES.0, SIZES.1));
+                return if a == Act::NormalSize { Effect::Reshape } else { Effect::Resize };
             }
             Act::Inverse => self.ed.inverse(),
             Act::Caret => return Effect::None,
@@ -985,7 +1107,7 @@ impl Ui {
                     _ => self.ed.go(usize::MAX),
                 }
                 self.caret = true;
-                self.mark(DISPLAY);
+                self.mark(self.display());
                 return Effect::None;
             }
             Act::Reopen => return Effect::None,
@@ -1015,15 +1137,15 @@ impl Ui {
                 self.conv.t = 0.0;
                 self.error = false;
                 self.note.clear();
-                if self.panel_open {
+                if self.opened() {
                     self.close();
                 }
-                self.mark(ICONS);
+                self.mark(self.icons());
                 if !self.ed.done {
                     self.refresh();
                 }
                 self.sync_hours();
-                self.mark(DISPLAY);
+                self.mark(self.display());
                 return if self.conv.open { self.conv_effect() } else { Effect::None };
             }
             Act::Kind(i) => {
@@ -1045,7 +1167,7 @@ impl Ui {
             Act::Swap => {
                 self.conv.unit.swap(0, 1);
                 self.sync_hours();
-                self.mark(DISPLAY);
+                self.mark(self.display());
                 self.prefs.convert = self.conv.code();
                 return Effect::Save;
             }
@@ -1149,7 +1271,7 @@ impl Ui {
             }
             Act::Pin => {
                 self.pinned = !self.pinned;
-                self.mark(ICONS);
+                self.mark(self.icons());
                 return Effect::Pin(self.pinned);
             }
             Act::Update => {
@@ -1161,6 +1283,7 @@ impl Ui {
                 return Effect::Update;
             }
             Act::Minimize => return Effect::Minimize,
+            Act::Maximize => return Effect::Maximize,
             Act::Close => return Effect::Close,
             Act::Copy => {
                 if let Err(e) = self.clipboard_text() {
@@ -1168,7 +1291,7 @@ impl Ui {
                     return Effect::None;
                 }
                 self.copied = 1.4;
-                self.mark(DISPLAY);
+                self.mark(self.display());
                 return Effect::Copy;
             }
         }
@@ -1204,13 +1327,13 @@ impl Ui {
         self.prefs.convert = self.conv.code();
         self.sync_hours();
         self.close();
-        self.mark(DISPLAY);
+        self.mark(self.display());
         self.conv_effect()
     }
 
     /// Vrai si un calcul est entré dans l'historique.
     fn equals(&mut self) -> bool {
-        self.mark(DISPLAY);
+        self.mark(self.display());
         if self.panel_open && self.kind == Panel::History {
             self.mark_panel();
         }
@@ -1236,7 +1359,7 @@ impl Ui {
     }
 
     fn refresh(&mut self) {
-        self.mark(DISPLAY);
+        self.mark(self.display());
         self.error = false;
         self.settle = 1.0;
         let main = if self.ed.expr.is_empty() { "0".into() } else { self.ed.text() };
@@ -1271,7 +1394,7 @@ impl Ui {
         self.error = true;
         self.shake = 0.0;
         self.note_t = 0.0;
-        self.mark(DISPLAY);
+        self.mark(self.display());
     }
     pub fn copy(&mut self) -> Effect {
         self.act(Act::Copy)
@@ -1282,9 +1405,9 @@ impl Ui {
         let dt = if self.motion() { dt.min(0.05) } else { 10.0 };
         let mut busy = false;
         for i in 0..self.keys.len() {
-            let top = self.top();
+            let hidden = self.covers(self.keys[i].r[1]);
             let k = &mut self.keys[i];
-            let over = self.hover == Some(k.act) && !(self.panel_open && k.r[1] >= top);
+            let over = self.hover == Some(k.act) && !hidden;
             let held = self.down == Some(k.act) && over;
             let mut moves = chase(&mut k.hover, over as u8 as f32, 22.0, dt);
             moves |= chase(&mut k.press, held as u8 as f32, 13.0, dt);
@@ -1304,11 +1427,11 @@ impl Ui {
 
         if chase(&mut self.sci, self.prefs.science as u8 as f32, 15.0, dt) {
             self.place();
-            self.mark([0.0, PANEL_Y, W, H - PANEL_Y]);
+            self.mark(self.keyboard());
             busy = true;
         }
         if self.conv.open && run(&mut self.conv.t, 1.0, dt / 0.22) {
-            self.mark(DISPLAY);
+            self.mark(self.display());
             busy = true;
         }
         if let Some(r) = self.hover.and_then(|h| self.tip_zone(h)).filter(|_| self.tip >= 0.0) {
@@ -1365,7 +1488,7 @@ impl Ui {
             display |= !still || self.copied <= 0.2;
         }
         if display {
-            self.mark(DISPLAY);
+            self.mark(self.display());
         }
 
         // La vague ne redessine que les touches qu'elle traverse.
@@ -1378,7 +1501,7 @@ impl Ui {
         }
         let keyboard = run(&mut self.intro, INTRO, dt);
         if keyboard {
-            self.mark([0.0, PANEL_Y, W, H - PANEL_Y]);
+            self.mark(self.keyboard());
         }
         let palette = run(&mut self.pal_t, 1.0, dt / 0.35);
         if palette {
@@ -1408,6 +1531,23 @@ impl Ui {
     pub fn is_dirty(&self) -> bool {
         self.dirty_n > 0
     }
+    /// Comme `draw_changes`, avec un tampon de `rows` lignes seulement. `show` reçoit chaque morceau fini :
+    /// le tampon, sa place en pixels, et la première ligne gardée dans le tampon.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_bands(&mut self, buf: &mut [u32], w: i32, h: i32, rows: i32, s: f32, fonts: &Fonts, mut show: impl FnMut(&[u32], [i32; 4], i32)) {
+        for i in 0..std::mem::take(&mut self.dirty_n) {
+            let p = Canvas::pixels(self.dirty[i], s, w, h);
+            let mut y = p[1];
+            while y < p[3] && p[0] < p[2] {
+                let r = [p[0], y, p[2], (y + rows).min(p[3])];
+                let mut c = Canvas::band(buf, w, h, (y, rows), s, fonts);
+                c.set_pixels(r);
+                self.draw(&mut c);
+                show(buf, r, y);
+                y += rows;
+            }
+        }
+    }
     /// Redessine seulement les zones qui ont changé. Renvoie ces zones en pixels : gauche, haut, droite, bas.
     pub fn draw_changes(&mut self, c: &mut Canvas) -> Vec<[i32; 4]> {
         let mut out = Vec::new();
@@ -1427,25 +1567,28 @@ impl Ui {
     pub fn draw(&self, c: &mut Canvas) {
         let p = &self.palette();
         c.backdrop(p.bg_top, p.bg_bottom);
-        let covered = self.panel >= 1.0 && self.top() == SETTINGS_Y;
-        if c.touches(DISPLAY) && !covered {
+        let wide = self.wide();
+        let covered = self.panel >= 1.0 && self.top() == SETTINGS_Y && !wide;
+        if c.touches(self.display()) && !covered {
+            c.at.1 = self.drop();
             if self.conv.open {
                 self.draw_convert(c, p);
             } else {
                 self.draw_display(c, p);
             }
+            c.at.1 = 0.0;
         }
-        if self.panel < 1.0 {
-            let eq = self.eq_center();
+        if self.panel < 1.0 || wide {
+            let (eq, reach, cw, more) = (self.eq_center(), self.reach(), self.cw(), self.extra());
             for k in self.keys.iter().filter(|k| k.style != Style::Icon) {
                 let (cx, cy) = (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0);
                 if !c.touches([k.r[0] - 4.0, k.r[1] - 4.0, k.r[2] + 8.0, k.r[3] + 30.0]) {
                     continue;
                 }
                 // Onde après « = » : elle part de la touche et traverse le clavier.
-                let wave = wave_on(k, eq, self.wave);
+                let wave = wave_on(k, eq, self.wave, reach);
                 // Ouverture : les touches montent l'une après l'autre, depuis le haut à gauche.
-                let delay = (cy - 206.0) / 330.0 * 0.22 + cx / W * 0.1;
+                let delay = ((cy - 206.0 - more) / 330.0).min(1.0) * 0.22 + cx / cw * 0.1;
                 let seen = ease((self.intro - delay) / 0.23);
                 let seen = if k.sci { seen * self.sci } else { seen };
                 let on = k.act == Act::Science && self.prefs.science || k.act == Act::Angle && self.ed.rad || k.act == Act::Ch(',') && self.ed.hours;
@@ -1455,7 +1598,7 @@ impl Ui {
         if self.panel > 0.0 && c.touches(self.panel_rect()) {
             self.draw_panel(c, p);
         }
-        if c.touches(ICONS) {
+        if c.touches(self.icons()) {
             for k in self.keys.iter().filter(|k| k.style == Style::Icon) {
                 if c.touches(grow(k.r, 4.0)) {
                     self.draw_icon(c, p, k);
@@ -1467,12 +1610,15 @@ impl Ui {
         if let Some(m) = &self.modal {
             m.draw(c, p);
         }
-        c.finish(RADIUS, p.border, 0.55);
+        // En plein écran, la fenêtre touche les bords de l'écran.
+        if !self.full {
+            c.finish(RADIUS, p.border, 0.55);
+        }
     }
 
     /// Bords du calcul, taille la plus grande et la plus petite.
     fn zone(&self) -> (f32, f32, f32, f32) {
-        if self.conv.open { (convert::VALUE.0, convert::VALUE.1, 27.0, 16.0) } else { (PAD + 8.0, W - PAD - 8.0, BIG, 25.0) }
+        if self.conv.open { (convert::VALUE, self.cw() - PAD - 13.0, 27.0, 16.0) } else { (PAD + 8.0, self.cw() - PAD - 8.0, BIG, 25.0) }
     }
     /// Le curseur se voit seulement pendant une correction.
     fn caret_on(&self) -> bool {
@@ -1506,7 +1652,7 @@ impl Ui {
         let best = (0..=self.ed.expr.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0);
         self.ed.go(best);
         self.caret = true;
-        self.mark(DISPLAY);
+        self.mark(self.display());
     }
 
     /// Le calcul en cours, aligné à droite, avec son curseur. `y` est le milieu de la ligne.
@@ -1535,11 +1681,11 @@ impl Ui {
     }
 
     fn draw_display(&self, c: &mut Canvas, p: &Palette) {
-        let (x0, x1) = (PAD + 8.0, W - PAD - 8.0);
+        let (x0, x1, ..) = self.zone();
         let room = x1 - x0;
         let (top_y, main_y, note_y) = (88.0, 146.0, 182.0);
         let t = ease(self.settle);
-        let bg = |y: f32| mix(p.bg_top, p.bg_bottom, y / H);
+        let bg = |y: f32| mix(p.bg_top, p.bg_bottom, (y + self.drop()) / self.h);
 
         // Taille du texte principal selon la place.
         let fonts = c.fonts;
@@ -1598,7 +1744,7 @@ impl Ui {
             c.text_right(&self.note, x1, note_y + rise, SMALL + 1.0, Regular, p.accent, 1.0);
         } else if self.can_undo_clear() {
             c.opacity = ease(self.ghost_t);
-            let [x, y, w, h] = UNDO;
+            let [x, y, w, h] = self.undo_rect();
             c.rrect(x, y, w, h, 10.0, p.text, if self.hover == Some(Act::Undo) { 0.1 } else { 0.0 });
             c.text_right("Annuler", x + w - 8.0, y + 19.0, 14.0, Medium, p.op_ink, 1.0);
             let (cx, cy) = (x + 19.0, y + h / 2.0);
@@ -1610,9 +1756,9 @@ impl Ui {
 
     /// Place du nom d'un bouton.
     fn tip_zone(&self, a: Act) -> Option<[f32; 4]> {
-        tip_text(a).filter(|_| !self.panel_open)?;
+        tip_text(a).filter(|_| !self.panel_open || self.wide())?;
         let k = self.keys.iter().find(|k| k.act == a)?;
-        Some([0.0, if k.style == Style::Icon { 41.0 } else { k.r[1] - 27.0 }, W, 26.0])
+        Some([0.0, if k.style == Style::Icon { 41.0 } else { k.r[1] - 27.0 }, self.cw(), 26.0])
     }
     fn draw_tip(&self, c: &mut Canvas, p: &Palette) {
         let Some(a) = self.hover.filter(|_| self.tip > TIP) else { return };
@@ -1622,7 +1768,7 @@ impl Ui {
         }
         c.opacity = ease((self.tip - TIP) / (1.0 - TIP));
         let w = c.measure(t, 12.5, Medium) + 18.0;
-        let x = (k.r[0] + k.r[2] / 2.0 - w / 2.0).clamp(6.0, W - 6.0 - w);
+        let x = (k.r[0] + k.r[2] / 2.0 - w / 2.0).clamp(6.0, self.cw() - 6.0 - w);
         c.rrect(x, zone[1] + 1.0, w, 24.0, 8.0, mix(p.text, p.bg_top, 0.06), 1.0);
         c.text(t, x + 9.0, zone[1] + 17.4, 12.5, Medium, p.bg_top, 1.0);
         c.opacity = 1.0;
@@ -1644,6 +1790,12 @@ impl Ui {
         let over = if close { 0xff_ff_ff } else { p.text };
         let color = if active { p.accent } else { mix(p.dim, over, k.hover) };
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+        if k.act == Act::Maximize && self.full {
+            // Deux fenêtres : le bouton rend la taille d'avant.
+            c.polyline(&[(cx - 2.5, cy - 3.0), (cx - 2.5, cy - 5.0), (cx + 5.0, cy - 5.0), (cx + 5.0, cy + 2.5), (cx + 3.0, cy + 2.5)], 1.5, color, 1.0);
+            c.polyline(&square(cx - 1.2, cy + 1.2, 3.8), 1.5, color, 1.0);
+            return;
+        }
         draw_glyph(c, k.act, cx, cy, k.ripple, color);
     }
 
@@ -1657,7 +1809,7 @@ impl Ui {
         let (text, fill, ink) = match (&self.phase, &self.news) {
             (Phase::Ready, Some(_)) => ("Installer".to_string(), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
             (Phase::Downloading(n), _) => (format!("{n} %"), p.key_op, p.op_ink),
-            (Phase::Installing, _) => ("Installation…".into(), p.key_op, p.op_ink),
+            (Phase::Installing, _) => ("Patiente…".into(), p.key_op, p.op_ink),
             (Phase::Failed, _) => ("Réessayer".into(), quiet, p.danger),
             _ => return,
         };
@@ -1678,9 +1830,12 @@ impl Ui {
 
     fn draw_panel(&self, c: &mut Canvas, p: &Palette) {
         let top = self.top();
-        let dy = (1.0 - self.panel) * (H - top);
+        let dy = (1.0 - self.panel) * (self.h - top);
         let y = top + dy;
-        c.rrect(0.0, y, W, H - top + 30.0, 18.0, p.panel, 1.0);
+        let [px, _, pw, ph] = self.panel_rect();
+        // Il dépasse en bas, et à droite dans une fenêtre large : seuls ses coins visibles sont ronds.
+        c.rrect(px, y, pw + if self.wide() { 30.0 } else { 0.0 }, ph + 30.0, 18.0, p.panel, 1.0);
+        c.at.0 = self.left();
         let title = match self.kind {
             Panel::History => "Historique",
             Panel::Themes => "Thèmes",
@@ -1703,7 +1858,7 @@ impl Ui {
         c.text(title, x, y + 30.0, 16.0, Medium, p.text, 1.0);
 
         if self.kind == Panel::History && !self.history.is_empty() {
-            let [fx, fy, fw, fh] = Self::forget_rect();
+            let [fx, fy, fw, fh] = self.forget_rect();
             if self.hover == Some(Act::ForgetAll) {
                 c.rrect(fx, fy + dy, fw, fh, 9.0, p.danger, 0.14);
             }
@@ -1732,16 +1887,17 @@ impl Ui {
             let by = self.list_y() + dy + self.scroll / self.max_scroll() * (view - bar);
             c.rrect(W - 7.0, by, 3.0, bar, 1.5, p.dim, 0.5);
         }
+        c.at.0 = 0.0;
     }
 
     fn draw_history(&self, c: &mut Canvas, p: &Palette, dy: f32) {
         if self.history.is_empty() {
             let (a, d) = self.arrive(0);
-            c.text_center("Tes calculs arrivent ici", W / 2.0, PANEL_Y + dy + 190.0 + d, 16.0, Regular, p.dim, a);
+            c.text_center("Tes calculs arrivent ici", W / 2.0, self.list_y() + self.list_h() * 0.435 + dy + d, 16.0, Regular, p.dim, a);
             return;
         }
         let first = (self.scroll / ITEM_H) as usize;
-        for (i, (text, v)) in self.history.iter().enumerate().skip(first).take(7) {
+        for (i, (text, v)) in self.history.iter().enumerate().skip(first).take((self.list_h() / ITEM_H) as usize + 2) {
             let (a, d) = self.arrive(i - first);
             c.opacity = a;
             let iy = self.list_y() + dy + i as f32 * ITEM_H - self.scroll + d;
@@ -1821,6 +1977,7 @@ fn tip_text(a: Act) -> Option<&'static str> {
         Act::Pin => "Toujours au dessus",
         Act::Settings => "Paramètres et aide (S)",
         Act::Convert => "Convertir (C)",
+        Act::Maximize => "Plein écran (F11)",
         Act::Science => "Fonctions scientifiques (F)",
         Act::Angle => "Degrés ou radians",
         _ => return None,
@@ -1830,6 +1987,11 @@ fn tip_text(a: Act) -> Option<&'static str> {
 /// Touches qui réagissent dès l'appui.
 fn instant(a: Act) -> bool {
     matches!(a, Act::Ch(_) | Act::Paren | Act::Sign | Act::Back | Act::Clear | Act::Equals | Act::Inverse)
+}
+
+/// Contour d'un carré, `r` étant la moitié de son côté.
+fn square(cx: f32, cy: f32, r: f32) -> [(f32, f32); 5] {
+    [(cx - r, cy - r), (cx + r, cy - r), (cx + r, cy + r), (cx - r, cy + r), (cx - r, cy - r)]
 }
 
 /// Dessin d'un bouton du haut, centré sur un point. `ripple` va de 0 à 1 après un clic.
@@ -1845,9 +2007,9 @@ fn draw_glyph(c: &mut Canvas, a: Act, cx: f32, cy: f32, ripple: f32, color: u32)
         }
         Act::Themes => {
             c.ring(cx, cy, 7.0, l, color, 1.0);
-            c.clip(cx, cy - 8.0, 9.0, 16.0);
+            let old = c.clip_more(cx, cy - 8.0, 9.0, 16.0);
             c.rrect(cx - 7.0, cy - 7.0, 14.0, 14.0, 7.0, color, 1.0);
-            c.unclip();
+            c.restore(old);
         }
         Act::Pin => {
             // L'épingle se plante au clic.
@@ -1876,6 +2038,7 @@ fn draw_glyph(c: &mut Canvas, a: Act, cx: f32, cy: f32, ripple: f32, color: u32)
             }
         }
         Act::Minimize => c.line((cx - 5.0, cy), (cx + 5.0, cy), l, color, 1.0),
+        Act::Maximize => c.polyline(&square(cx, cy, 4.5), l, color, 1.0),
         _ => {
             c.line((cx - 4.5, cy - 4.5), (cx + 4.5, cy + 4.5), l, color, 1.0);
             c.line((cx - 4.5, cy + 4.5), (cx + 4.5, cy - 4.5), l, color, 1.0);
