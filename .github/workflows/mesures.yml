@@ -21,7 +21,7 @@ jobs:
           New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Theme -PropertyType DWord -Value 3 | Out-Null
           Start-Process "$dossier\Calco.exe"
           Attendre 'version trouvée' 60 { (Get-ItemProperty 'HKCU:\Software\Calco').Disponible -eq 1005000 }
-          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); [Mes]::Keys($h, "6*7`r", 60); Start-Sleep 1; Photo $h "$PWD/avant.png"
+          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); [Mes]::Keys($h, "$([char]27)", 60); Start-Sleep 1; [Mes]::Keys($h, "6*7`r", 60); Start-Sleep 1; Photo $h "$PWD/avant.png"
           Write-Host "VRAI version avant : $((Get-Item "$dossier\Calco.exe").VersionInfo.ProductVersion)"
           $s = [Diagnostics.Stopwatch]::StartNew()
           [Mes]::Click($h, 187, 23)
