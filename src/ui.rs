@@ -1,8 +1,10 @@
 //! Interface : disposition, états, animations et rendu. Indépendant de Windows.
 use crate::canvas::{Canvas, Fonts, Weight, mix};
-use crate::engine::{self, Editor, Val};
+use crate::engine::{self, Editor, Snap, Val};
 use crate::theme::{COUNT, DEFAULT_DARK, DEFAULT_LIGHT, NAMES, Palette, THEMES, is_light};
 use crate::notes::{self, Release};
+pub use convert::Net;
+use convert::Converter;
 use notes_view::{Modal, Sheet};
 use settings::Settings;
 use std::cell::Cell;
@@ -10,6 +12,7 @@ use Weight::{Medium, Regular};
 
 #[path = "ui/notes.rs"]
 mod notes_view;
+mod convert;
 mod settings;
 
 pub const W: f32 = 340.0;
@@ -28,6 +31,10 @@ const ITEM_H: f32 = 62.0;
 const HISTORY_MAX: usize = 50;
 const BIG: f32 = 56.0;
 const SMALL: f32 = 19.0;
+/// Bouton « Annuler », après la touche C.
+const UNDO: [f32; 4] = [W - PAD - 96.0, 164.0, 96.0, 29.0];
+/// Retours en arrière gardés.
+const UNDO_MAX: usize = 60;
 
 /// Durée de l'apparition des touches à l'ouverture, en secondes.
 const INTRO: f32 = 0.55;
@@ -41,6 +48,34 @@ pub enum Act {
     Back,
     Clear,
     Equals,
+    /// 1/x
+    Inverse,
+    /// Degrés ou radians.
+    Angle,
+    /// Montre les fonctions scientifiques.
+    Science,
+    Convert,
+    /// Choix du type de conversion, puis un type.
+    Kinds,
+    Kind(usize),
+    /// Choix de l'unité de départ ou d'arrivée, puis une unité.
+    Side(usize),
+    Unit(usize),
+    Swap,
+    /// Clic dans le calcul.
+    Caret,
+    Left,
+    Right,
+    Begin,
+    End,
+    /// Touche Suppr.
+    Delete,
+    Undo,
+    Redo,
+    /// Le petit calcul au dessus du résultat.
+    Reopen,
+    Help,
+    CalcKey,
     History,
     Themes,
     Theme(usize),
@@ -76,6 +111,10 @@ pub enum Effect {
     Check,
     /// Garder les réglages pour la prochaine fois.
     Save,
+    /// Garder les réglages et relire les taux de change s'ils datent.
+    Rates,
+    /// La touche Calculatrice du clavier ouvre Calco, ou non.
+    CalcKey(bool),
     Pin(bool),
     Minimize,
     Close,
@@ -102,11 +141,19 @@ pub struct Prefs {
     pub animations: bool,
     /// Chercher une version au lancement.
     pub auto: bool,
+    /// Fonctions scientifiques visibles.
+    pub science: bool,
+    /// Angles en radians.
+    pub rad: bool,
+    /// Dernière conversion choisie.
+    pub convert: u32,
+    /// La touche Calculatrice du clavier ouvre Calco.
+    pub calc_key: bool,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true }
+        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true, science: false, rad: false, convert: 0x01_03_07, calc_key: false }
     }
 }
 
@@ -138,6 +185,8 @@ struct Key {
     act: Act,
     r: [f32; 4],
     style: Style,
+    /// Touche visible seulement avec les fonctions scientifiques.
+    sci: bool,
     hover: f32,
     press: f32,
     /// Onde lancée par le dernier appui, de 0 à 1.
@@ -151,6 +200,10 @@ enum Panel {
     Themes,
     Settings,
     Notes,
+    Help,
+    Kinds,
+    /// Unité de départ, ou d'arrivée.
+    Units(usize),
 }
 
 pub struct Ui {
@@ -159,6 +212,19 @@ pub struct Ui {
     history: Vec<(String, Val)>,
     main: String,
     top: String,
+    undo: Vec<Snap>,
+    redo: Vec<Snap>,
+    /// La touche C vient d'effacer un calcul : le bouton Annuler le rend.
+    cleared: bool,
+    /// Le curseur se montre dès qu'on le déplace.
+    caret: bool,
+    /// Bord gauche du calcul au dernier dessin.
+    text_x: Cell<f32>,
+    conv: Converter,
+    /// Fonctions scientifiques, de 0 à 1.
+    sci: f32,
+    /// Temps passé sur un bouton, pour montrer son nom. Négatif : déjà cliqué.
+    tip: f32,
     note: String,
     error: bool,
     copied: f32,
@@ -281,48 +347,53 @@ impl Default for Ui {
 impl Ui {
     pub fn new() -> Self {
         let mut keys = Vec::with_capacity(32);
-        let mut add = |act, r, style| keys.push(Key { act, r, style, hover: 0.0, press: 0.0, ripple: 1.0, at: (0.0, 0.0) });
-        add(Act::History, [10.0, 8.0, 34.0, 30.0], Style::Icon);
-        add(Act::Themes, [46.0, 8.0, 34.0, 30.0], Style::Icon);
-        add(Act::Pin, [82.0, 8.0, 34.0, 30.0], Style::Icon);
-        add(Act::Settings, [118.0, 8.0, 34.0, 30.0], Style::Icon);
-        add(Act::Minimize, [W - 80.0, 8.0, 34.0, 30.0], Style::Icon);
-        add(Act::Close, [W - 44.0, 8.0, 34.0, 30.0], Style::Icon);
-
-        let fw = (W - 2.0 * PAD) / 5.0;
-        let funcs = [Act::Ch('√'), Act::Ch('²'), Act::Ch('^'), Act::Ch('π'), Act::Back];
-        for (i, a) in funcs.into_iter().enumerate() {
-            add(a, [PAD + fw * i as f32, 206.0, fw, 38.0], Style::Func);
+        let mut add = |act, r, style, sci| keys.push(Key { act, r, style, sci, hover: 0.0, press: 0.0, ripple: 1.0, at: (0.0, 0.0) });
+        for (i, a) in [Act::History, Act::Themes, Act::Pin, Act::Settings, Act::Convert].into_iter().enumerate() {
+            add(a, [8.0 + 33.0 * i as f32, 8.0, 32.0, 30.0], Style::Icon, false);
         }
+        add(Act::Minimize, [W - 80.0, 8.0, 34.0, 30.0], Style::Icon, false);
+        add(Act::Close, [W - 44.0, 8.0, 34.0, 30.0], Style::Icon, false);
 
-        let gap = 8.0;
-        let kw = (W - 2.0 * PAD - 3.0 * gap) / 4.0;
-        let kh = 56.0;
+        // Les places des touches viennent de `place`.
+        for a in [Act::Science, Act::Ch('√'), Act::Ch('²'), Act::Ch('^'), Act::Ch('π'), Act::Back] {
+            add(a, [0.0; 4], Style::Func, false);
+        }
+        for a in [
+            Act::Ch('s'), Act::Ch('c'), Act::Ch('t'), Act::Ch('n'), Act::Ch('g'), Act::Ch('!'),
+            Act::Ch('i'), Act::Ch('o'), Act::Ch('a'), Act::Ch('e'), Act::Inverse, Act::Angle,
+        ] {
+            add(a, [0.0; 4], Style::Func, true);
+        }
         let grid = [
-            [Act::Clear, Act::Paren, Act::Ch('%'), Act::Ch('÷')],
-            [Act::Ch('7'), Act::Ch('8'), Act::Ch('9'), Act::Ch('×')],
-            [Act::Ch('4'), Act::Ch('5'), Act::Ch('6'), Act::Ch('−')],
-            [Act::Ch('1'), Act::Ch('2'), Act::Ch('3'), Act::Ch('+')],
-            [Act::Sign, Act::Ch('0'), Act::Ch(','), Act::Equals],
+            Act::Clear, Act::Paren, Act::Ch('%'), Act::Ch('÷'),
+            Act::Ch('7'), Act::Ch('8'), Act::Ch('9'), Act::Ch('×'),
+            Act::Ch('4'), Act::Ch('5'), Act::Ch('6'), Act::Ch('−'),
+            Act::Ch('1'), Act::Ch('2'), Act::Ch('3'), Act::Ch('+'),
+            Act::Sign, Act::Ch('0'), Act::Ch(','), Act::Equals,
         ];
-        for (y, row) in grid.into_iter().enumerate() {
-            for (x, a) in row.into_iter().enumerate() {
-                let style = match a {
-                    Act::Clear => Style::Clear,
-                    Act::Equals => Style::Equals,
-                    Act::Paren | Act::Ch('%' | '÷' | '×' | '−' | '+') => Style::Op,
-                    _ => Style::Digit,
-                };
-                let (fx, fy) = (x as f32, y as f32);
-                add(a, [PAD + fx * (kw + gap), 252.0 + fy * (kh + gap), kw, kh], style);
-            }
+        for a in grid {
+            let style = match a {
+                Act::Clear => Style::Clear,
+                Act::Equals => Style::Equals,
+                Act::Paren | Act::Ch('%' | '÷' | '×' | '−' | '+') => Style::Op,
+                _ => Style::Digit,
+            };
+            add(a, [0.0; 4], style, false);
         }
-        Self {
+        let mut ui = Self {
             ed: Editor::default(),
             keys,
             history: Vec::new(),
             main: "0".into(),
             top: String::new(),
+            undo: Vec::new(),
+            redo: Vec::new(),
+            cleared: false,
+            caret: false,
+            text_x: Cell::new(W),
+            conv: Converter::new(),
+            sci: 0.0,
+            tip: 0.0,
             note: String::new(),
             error: false,
             copied: 0.0,
@@ -369,6 +440,28 @@ impl Ui {
             pill_hover: 0.0,
             dirty: [FULL; 16],
             dirty_n: 1,
+        };
+        ui.place();
+        ui
+    }
+
+    /// Place les touches. Les fonctions scientifiques ajoutent deux rangées et tassent le clavier.
+    fn place(&mut self) {
+        let t = self.sci;
+        let fw = (W - 2.0 * PAD) / 6.0;
+        let (gap, row) = (lerp(8.0, 6.5, t), lerp(38.0, 32.0, t));
+        let top = lerp(252.0, 304.0, t);
+        let (kw, kh) = ((W - 2.0 * PAD - 24.0) / 4.0, (564.0 - top - 4.0 * gap) / 5.0);
+        let y0 = lerp(206.0, 202.0, t);
+        let (mut f, mut g) = (0, 0);
+        for k in self.keys.iter_mut().filter(|k| k.style != Style::Icon) {
+            if k.style == Style::Func {
+                k.r = [PAD + fw * (f % 6) as f32, y0 + (f / 6) as f32 * row, fw, row];
+                f += 1;
+            } else {
+                k.r = [PAD + (g % 4) as f32 * (kw + 8.0), top + (g / 4) as f32 * (kh + gap), kw, kh];
+                g += 1;
+            }
         }
     }
 
@@ -414,7 +507,7 @@ impl Ui {
     }
     /// Haut du panneau ouvert.
     fn top(&self) -> f32 {
-        if matches!(self.kind, Panel::Settings | Panel::Notes) { SETTINGS_Y } else { PANEL_Y }
+        if matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Help) { SETTINGS_Y } else { PANEL_Y }
     }
     fn list_y(&self) -> f32 {
         self.top() + HEAD
@@ -430,7 +523,8 @@ impl Ui {
             Panel::History => self.history.len() as f32 * ITEM_H,
             Panel::Themes => 62.0 + COUNT.div_ceil(2) as f32 * 80.0,
             Panel::Settings => self.settings_rows().2,
-            Panel::Notes => self.sheet.as_ref().map_or(0.0, |s| s.h),
+            Panel::Notes | Panel::Help => self.sheet.as_ref().map_or(0.0, |s| s.h),
+            Panel::Kinds | Panel::Units(_) => self.picks_h(),
         }
     }
     fn max_scroll(&self) -> f32 {
@@ -440,7 +534,7 @@ impl Ui {
         [W - PAD - 66.0, PANEL_Y + 8.0, 70.0, 32.0]
     }
     fn return_rect(&self) -> Option<[f32; 4]> {
-        let arrow = matches!(self.kind, Panel::Settings | Panel::Notes) || (self.kind == Panel::Themes && self.from_settings);
+        let arrow = !matches!(self.kind, Panel::History | Panel::Themes) || (self.kind == Panel::Themes && self.from_settings);
         arrow.then(|| [PAD - 4.0, self.top() + 9.0, 34.0, 30.0])
     }
 
@@ -464,6 +558,11 @@ impl Ui {
         self.pal_t = 1.0;
         self.chosen = std::array::from_fn(|i| (i == self.to) as u8 as f32);
         self.follow_t = self.prefs.follow as u8 as f32;
+        self.sci = self.prefs.science as u8 as f32;
+        self.place();
+        self.ed.rad = self.prefs.rad;
+        self.conv.set_code(self.prefs.convert);
+        self.prefs.convert = self.conv.code();
         self.mark_all();
     }
     /// Windows vient de passer en clair ou en sombre.
@@ -557,7 +656,7 @@ impl Ui {
         self.news.is_some() && matches!(self.phase, Phase::Ready | Phase::Downloading(_) | Phase::Installing | Phase::Failed)
     }
     fn pill_rect() -> [f32; 4] {
-        [156.0, 9.0, 102.0, 28.0]
+        [176.0, 9.0, 82.0, 28.0]
     }
 
     /// Historique au format texte, pour le garder pendant une mise à jour.
@@ -583,10 +682,10 @@ impl Ui {
         }
         let covered = self.panel_open && y >= self.top();
         if !covered {
-            if let Some(k) = self.keys.iter().find(|k| inside(k.r, x, y)) {
+            if let Some(k) = self.keys.iter().find(|k| (!k.sci || self.prefs.science) && inside(k.r, x, y)) {
                 return Some(k.act);
             }
-            return inside([PAD, 60.0, W - 2.0 * PAD, 130.0], x, y).then_some(Act::Copy);
+            return if self.conv.open { self.hit_convert(x, y) } else { self.hit_display(x, y) };
         }
         if self.return_rect().is_some_and(|r| inside(r, x, y)) {
             return Some(Act::Return);
@@ -602,12 +701,34 @@ impl Ui {
             Panel::Themes if inside(Self::FOLLOW, x, ly) => Some(Act::Follow),
             Panel::Themes => (0..COUNT).find(|&i| inside(Self::card(i), x, ly)).map(Act::Theme),
             Panel::Settings => self.settings_rows().0.into_iter().flatten().find(|(_, r)| inside(*r, x, ly)).map(|(a, _)| a),
-            Panel::Notes => None,
+            Panel::Notes | Panel::Help => None,
+            Panel::Kinds | Panel::Units(_) => self.hit_pick(x, ly),
             Panel::History => {
                 let i = (ly / ITEM_H) as usize;
                 (x > 8.0 && x < W - 8.0 && i < self.history.len()).then_some(Act::Item(i))
             }
         }
+    }
+
+    fn hit_display(&self, x: f32, y: f32) -> Option<Act> {
+        if !inside([PAD, 60.0, W - 2.0 * PAD, 134.0], x, y) {
+            return None;
+        }
+        if self.can_undo_clear() && inside(UNDO, x, y) {
+            return Some(Act::Undo);
+        }
+        if !self.top.is_empty() && y < 98.0 {
+            return Some(Act::Reopen);
+        }
+        let on_text = !self.ed.done && !self.ed.expr.is_empty() && y < 164.0 && x >= self.text_x.get() - 6.0;
+        Some(if on_text { Act::Caret } else { Act::Copy })
+    }
+    fn can_undo_clear(&self) -> bool {
+        self.cleared && self.ed.expr.is_empty() && !self.undo.is_empty()
+    }
+    /// La souris est sur du texte à corriger.
+    pub fn over_text(&self) -> bool {
+        self.hover == Some(Act::Caret)
     }
 
     /// Vrai si le point sert à déplacer la fenêtre.
@@ -634,7 +755,15 @@ impl Ui {
     }
     fn set_hover(&mut self, h: Option<Act>) {
         for a in [self.hover, h] {
+            if let Some(r) = a.filter(|_| h != self.hover).and_then(|a| self.tip_zone(a)) {
+                self.mark(r);
+            }
             match a {
+                Some(Act::Undo | Act::Reopen | Act::Kinds | Act::Swap | Act::Side(_)) => self.mark(DISPLAY),
+                Some(Act::Kind(i) | Act::Unit(i)) => {
+                    let r = self.placed(Self::pick(i));
+                    self.mark(grow(r, 3.0));
+                }
                 Some(Act::Item(i)) => {
                     let y = self.list_y() + i as f32 * ITEM_H - self.scroll;
                     self.mark([0.0, y, W, ITEM_H]);
@@ -648,6 +777,9 @@ impl Ui {
                 _ => {}
             }
         }
+        if self.hover != h {
+            self.tip = 0.0;
+        }
         self.hover = h;
         self.item_hover = if let Some(Act::Item(i)) = h { Some(i) } else { None };
     }
@@ -656,7 +788,11 @@ impl Ui {
     pub fn pointer_down(&mut self, x: f32, y: f32) -> Effect {
         self.down = self.hit(x, y);
         match self.down {
-            Some(a @ (Act::Ch(_) | Act::Paren | Act::Sign | Act::Back | Act::Clear | Act::Equals)) => {
+            Some(Act::Caret) => {
+                self.caret_to(x);
+                Effect::None
+            }
+            Some(a) if instant(a) => {
                 let e = self.act(a);
                 // L'onde part du point cliqué.
                 if let Some(k) = self.keys.iter_mut().find(|k| k.act == a) {
@@ -670,7 +806,8 @@ impl Ui {
     pub fn pointer_up(&mut self, x: f32, y: f32) -> Effect {
         let was = self.down.take();
         match was {
-            Some(Act::Ch(_) | Act::Paren | Act::Sign | Act::Back | Act::Clear | Act::Equals) | None => Effect::None,
+            None | Some(Act::Caret) => Effect::None,
+            Some(a) if instant(a) => Effect::None,
             Some(a) if self.hit(x, y) == Some(a) => self.act(a),
             _ => Effect::None,
         }
@@ -687,9 +824,21 @@ impl Ui {
         moves
     }
 
-    /// Échap ferme le panneau ouvert, puis efface le calcul.
+    /// Échap ferme ce qui est ouvert, puis efface le calcul.
     pub fn escape(&mut self) -> Effect {
-        self.act(if self.notes_open() { Act::Understood } else if self.panel_open { Act::Return } else { Act::Clear })
+        self.act(if self.notes_open() {
+            Act::Understood
+        } else if self.panel_open {
+            Act::Return
+        } else if self.conv.open && self.ed.expr.is_empty() {
+            Act::Convert
+        } else {
+            Act::Clear
+        })
+    }
+    /// Une liste est ouverte : les touches Début et Fin la font défiler.
+    pub fn has_list(&self) -> bool {
+        self.notes_open() || self.panel_open
     }
 
     fn open(&mut self, kind: Panel) {
@@ -705,7 +854,12 @@ impl Ui {
             self.scroll = 0.0;
             self.scroll_to = 0.0;
             self.settings = (kind == Panel::Settings).then(|| Box::new(Settings::new(&self.prefs)));
-            self.sheet = (kind == Panel::Notes).then(|| Box::new(Sheet::new(&notes::read(notes::SOURCE), W - 2.0 * PAD - 16.0, true)));
+            let room = W - 2.0 * PAD - 16.0;
+            self.sheet = match kind {
+                Panel::Notes => Some(Box::new(Sheet::new(&notes::read(notes::SOURCE), room, true))),
+                Panel::Help => Some(Box::new(Sheet::help(room))),
+                _ => None,
+            };
         }
         self.set_hover(None);
         self.mark_all();
@@ -717,6 +871,26 @@ impl Ui {
     }
 
     pub fn act(&mut self, a: Act) -> Effect {
+        let before = self.ed.snap();
+        let e = self.run_act(a);
+        if !matches!(a, Act::Undo | Act::Redo | Act::Reopen | Act::Left) {
+            self.remember(before, matches!(a, Act::Clear | Act::Delete));
+        }
+        e
+    }
+    /// Garde l'état d'avant, si le calcul a changé.
+    fn remember(&mut self, before: Snap, clear: bool) {
+        if self.ed.differs(&before) {
+            self.cleared = clear && !before.is_empty() && self.ed.expr.is_empty();
+            if self.undo.len() == UNDO_MAX {
+                self.undo.remove(0);
+            }
+            self.undo.push(before);
+            self.redo.clear();
+        }
+    }
+
+    fn run_act(&mut self, a: Act) -> Effect {
         if self.notes_open() {
             match a {
                 // Entrée ferme aussi la fenêtre.
@@ -740,7 +914,87 @@ impl Ui {
             self.copied = 0.0;
             self.mark(DISPLAY);
         }
+        if let Some(r) = self.hover.and_then(|h| self.tip_zone(h)) {
+            self.tip = -1.0;
+            self.mark(r);
+        }
         match a {
+            Act::Inverse => self.ed.inverse(),
+            Act::Caret => return Effect::None,
+            Act::Left | Act::Reopen if self.ed.done => self.step(true),
+            Act::Left | Act::Right | Act::Begin | Act::End => {
+                if self.ed.expr.is_empty() || self.ed.done {
+                    return Effect::None;
+                }
+                match a {
+                    Act::Left => self.ed.left(),
+                    Act::Right => self.ed.right(),
+                    Act::Begin => self.ed.go(0),
+                    _ => self.ed.go(usize::MAX),
+                }
+                self.caret = true;
+                self.mark(DISPLAY);
+                return Effect::None;
+            }
+            Act::Reopen => return Effect::None,
+            Act::Delete if self.ed.at_end() => return self.run_act(Act::Clear),
+            Act::Delete => self.ed.delete(),
+            Act::Undo => self.step(true),
+            Act::Redo => self.step(false),
+            Act::Science => {
+                self.prefs.science = !self.prefs.science;
+                return Effect::Save;
+            }
+            Act::Angle => {
+                self.prefs.rad = !self.prefs.rad;
+                self.ed.rad = self.prefs.rad;
+                if !self.ed.done {
+                    self.refresh();
+                }
+                return Effect::Save;
+            }
+            Act::CalcKey => {
+                self.prefs.calc_key = !self.prefs.calc_key;
+                self.mark_panel();
+                return Effect::CalcKey(self.prefs.calc_key);
+            }
+            Act::Convert => {
+                self.conv.open = !self.conv.open;
+                self.conv.t = 0.0;
+                self.error = false;
+                self.note.clear();
+                if self.panel_open {
+                    self.close();
+                }
+                self.mark(ICONS);
+                if !self.ed.done {
+                    self.refresh();
+                }
+                self.mark(DISPLAY);
+                return if self.conv.open { self.conv_effect() } else { Effect::None };
+            }
+            Act::Kind(i) => {
+                if i != self.conv.kind {
+                    self.conv.choose(i);
+                }
+                return self.converter_changed();
+            }
+            Act::Unit(i) => {
+                if let Panel::Units(s) = self.kind {
+                    // La même unité des deux côtés n'a pas de sens : les deux s'échangent.
+                    if self.conv.unit[1 - s] == i {
+                        self.conv.unit.swap(0, 1);
+                    }
+                    self.conv.unit[s] = i;
+                }
+                return self.converter_changed();
+            }
+            Act::Swap => {
+                self.conv.unit.swap(0, 1);
+                self.mark(DISPLAY);
+                self.prefs.convert = self.conv.code();
+                return Effect::Save;
+            }
             Act::Ch(c) => {
                 self.ed.push(c);
             }
@@ -753,6 +1007,7 @@ impl Ui {
                     self.ghost_t = 0.0;
                 }
                 self.ed.clear();
+                self.caret = false;
             }
             Act::Equals => {
                 self.equals();
@@ -765,8 +1020,11 @@ impl Ui {
                 }
             }
             Act::Understood | Act::Dismiss => return Effect::None,
-            Act::History | Act::Themes | Act::Settings | Act::Notes => {
+            Act::History | Act::Themes | Act::Settings | Act::Notes | Act::Help | Act::Kinds | Act::Side(_) => {
                 let kind = match a {
+                    Act::Help => Panel::Help,
+                    Act::Kinds => Panel::Kinds,
+                    Act::Side(i) => Panel::Units(i),
                     Act::Notes => Panel::Notes,
                     Act::Themes => Panel::Themes,
                     Act::Settings => Panel::Settings,
@@ -775,13 +1033,13 @@ impl Ui {
                 if self.panel_open && self.kind == kind {
                     self.close();
                 } else {
-                    self.from_settings = kind == Panel::Themes && self.panel_open && self.kind == Panel::Settings;
+                    self.from_settings = matches!(kind, Panel::Themes | Panel::Help) && self.panel_open && self.kind == Panel::Settings;
                     self.open(kind);
                 }
                 return Effect::None;
             }
             Act::Return => {
-                if self.kind == Panel::Notes || self.kind == Panel::Themes && self.from_settings {
+                if self.kind == Panel::Notes || matches!(self.kind, Panel::Themes | Panel::Help) && self.from_settings {
                     self.open(Panel::Settings);
                 } else {
                     self.close();
@@ -872,8 +1130,30 @@ impl Ui {
             return;
         }
         self.copied = 0.0;
+        let before = self.ed.snap();
         self.ed.paste(t);
+        self.remember(before, false);
         self.refresh();
+    }
+
+    /// Un pas en arrière, ou en avant.
+    fn step(&mut self, back: bool) {
+        let from = if back { &mut self.undo } else { &mut self.redo };
+        let Some(s) = from.pop() else { return };
+        let now = self.ed.snap();
+        self.ed.restore(s);
+        if back { &mut self.redo } else { &mut self.undo }.push(now);
+        self.cleared = false;
+        self.caret = !self.ed.done;
+    }
+    fn conv_effect(&self) -> Effect {
+        if self.conv.kind == crate::units::MONEY { Effect::Rates } else { Effect::Save }
+    }
+    fn converter_changed(&mut self) -> Effect {
+        self.prefs.convert = self.conv.code();
+        self.close();
+        self.mark(DISPLAY);
+        self.conv_effect()
     }
 
     fn equals(&mut self) {
@@ -885,6 +1165,7 @@ impl Ui {
             Ok(Some((text, v))) => {
                 self.main = engine::format(v);
                 self.top = text.clone();
+                self.caret = false;
                 self.note.clear();
                 self.error = false;
                 self.settle = if self.motion() { 0.0 } else { 1.0 };
@@ -920,10 +1201,14 @@ impl Ui {
 
     /// Texte à copier : le résultat affiché ou l'aperçu. Un calcul impossible n'a rien à copier.
     pub fn clipboard_text(&self) -> Result<String, engine::Error> {
+        if self.conv.open {
+            // Sans taux de change, il n'y a rien à copier.
+            return self.converted()?.map(engine::plain).ok_or(engine::Error::Syntax);
+        }
         if self.ed.expr.is_empty() {
             return Ok("0".into());
         }
-        engine::eval(&self.ed.expr, self.ed.ans).map(engine::plain)
+        self.ed.eval().map(engine::plain)
     }
     fn fail(&mut self, e: engine::Error) {
         self.note = e.message().into();
@@ -959,6 +1244,25 @@ impl Ui {
         pill |= chase(&mut self.pill_hover, (self.hover == Some(Act::Update)) as u8 as f32, 22.0, dt);
         if pill {
             self.mark(grow(Self::pill_rect(), 14.0));
+        }
+
+        if chase(&mut self.sci, self.prefs.science as u8 as f32, 15.0, dt) {
+            self.place();
+            self.mark([0.0, PANEL_Y, W, H - PANEL_Y]);
+            busy = true;
+        }
+        if self.conv.open && run(&mut self.conv.t, 1.0, dt / 0.22) {
+            self.mark(DISPLAY);
+            busy = true;
+        }
+        if let Some(r) = self.hover.and_then(|h| self.tip_zone(h)).filter(|_| self.tip >= 0.0) {
+            // Le nom d'un bouton attend un peu avant d'arriver.
+            if run(&mut self.tip, 1.0, dt / 0.6) {
+                busy = true;
+                if self.tip > TIP {
+                    self.mark(r);
+                }
+            }
         }
 
         let mut panel = chase(&mut self.panel, self.panel_open as u8 as f32, 17.0, dt);
@@ -1069,7 +1373,11 @@ impl Ui {
         c.backdrop(p.bg_top, p.bg_bottom);
         let covered = self.panel >= 1.0 && self.top() == SETTINGS_Y;
         if c.touches(DISPLAY) && !covered {
-            self.draw_display(c, p);
+            if self.conv.open {
+                self.draw_convert(c, p);
+            } else {
+                self.draw_display(c, p);
+            }
         }
         if self.panel < 1.0 {
             let eq = self.eq_center();
@@ -1083,7 +1391,9 @@ impl Ui {
                 // Ouverture : les touches montent l'une après l'autre, depuis le haut à gauche.
                 let delay = (cy - 206.0) / 330.0 * 0.22 + cx / W * 0.1;
                 let seen = ease((self.intro - delay) / 0.23);
-                draw_key(c, p, k, wave, seen);
+                let seen = if k.sci { seen * self.sci } else { seen };
+                let on = k.act == Act::Science && self.prefs.science || k.act == Act::Angle && self.ed.rad;
+                draw_key(c, p, k, wave, seen, on);
             }
         }
         if self.panel > 0.0 && c.touches(self.panel_rect()) {
@@ -1097,10 +1407,75 @@ impl Ui {
             }
             self.draw_pill(c, p);
         }
+        self.draw_tip(c, p);
         if let Some(m) = &self.modal {
             m.draw(c, p);
         }
         c.finish(RADIUS, p.border, 0.55);
+    }
+
+    /// Bords du calcul, taille la plus grande et la plus petite.
+    fn zone(&self) -> (f32, f32, f32, f32) {
+        if self.conv.open { (convert::VALUE.0, convert::VALUE.1, 27.0, 16.0) } else { (PAD + 8.0, W - PAD - 8.0, BIG, 25.0) }
+    }
+    /// Le curseur se voit seulement pendant une correction.
+    fn caret_on(&self) -> bool {
+        self.caret && !self.ed.done && !self.ed.expr.is_empty()
+    }
+    /// Décalage vers la droite pour garder le curseur visible dans un long calcul, et sa distance au bord gauche du texte.
+    fn caret_shift(&self, fonts: &Fonts, size: f32) -> (f32, f32) {
+        let (x0, x1, ..) = self.zone();
+        let (t, at) = engine::pretty_at(&self.ed.expr, self.ed.ans, self.ed.cur);
+        let (w, caret) = (fonts.measure(&t, size, Regular), fonts.measure(&t[..at], size, Regular));
+        ((w - caret - (x1 - x0 - 18.0)).clamp(0.0, (w - (x1 - x0)).max(0.0)), caret)
+    }
+    /// Met le curseur au plus près du point cliqué.
+    fn caret_to(&mut self, x: f32) {
+        if self.ed.done {
+            self.act(Act::Reopen);
+        }
+        if self.ed.expr.is_empty() {
+            return;
+        }
+        let fonts = Fonts::load();
+        let (x0, x1, big, min) = self.zone();
+        let w = fonts.measure(&self.main, big, Regular);
+        let size = (big * ((x1 - x0) / w.max(1.0)).min(1.0)).max(min);
+        let shift = if self.caret_on() { self.caret_shift(&fonts, size).0 } else { 0.0 };
+        let left = x1 + shift - fonts.measure(&self.main, size, Regular);
+        let far = |i: usize| {
+            let (t, at) = engine::pretty_at(&self.ed.expr, self.ed.ans, i);
+            (left + fonts.measure(&t[..at], size, Regular) - x).abs()
+        };
+        let best = (0..=self.ed.expr.len()).min_by(|a, b| far(*a).total_cmp(&far(*b))).unwrap_or(0);
+        self.ed.go(best);
+        self.caret = true;
+        self.mark(DISPLAY);
+    }
+
+    /// Le calcul en cours, aligné à droite, avec son curseur. `y` est le milieu de la ligne.
+    fn draw_line(&self, c: &mut Canvas, p: &Palette, size: Option<f32>, dx: f32, y: f32, color: u32, bg: u32) {
+        let (x0, x1, big, min) = self.zone();
+        let room = x1 - x0;
+        let size = size.unwrap_or_else(|| (big * (room / c.measure(&self.main, big, Regular).max(1.0)).min(1.0)).max(min));
+        let w = c.measure(&self.main, size, Regular);
+        let (shift, caret) = if self.caret_on() { self.caret_shift(c.fonts, size) } else { (0.0, 0.0) };
+        let left = x1 + shift - w;
+        self.text_x.set(left.max(x0));
+        let base = y + size * 0.36;
+        c.clip(x0, y - big * 0.8, room + 2.0, big * 1.6);
+        c.text(&self.main, left + dx, base, size, Regular, color, 1.0);
+        if self.caret_on() {
+            c.rrect(left + caret + dx - 1.0, base - size * 0.82, 2.0, size * 1.04, 1.0, p.accent, 1.0);
+        }
+        c.unclip();
+        // Le calcul continue derrière les bords.
+        if left < x0 - 1.0 {
+            fade(c, bg, x0, y - size * 0.7, size * 1.4, true);
+        }
+        if shift > 1.0 {
+            fade(c, bg, x1 - 26.0, y - size * 0.7, size * 1.4, false);
+        }
     }
 
     fn draw_display(&self, c: &mut Canvas, p: &Palette) {
@@ -1108,6 +1483,7 @@ impl Ui {
         let room = x1 - x0;
         let (top_y, main_y, note_y) = (88.0, 146.0, 182.0);
         let t = ease(self.settle);
+        let bg = |y: f32| mix(p.bg_top, p.bg_bottom, y / H);
 
         // Taille du texte principal selon la place.
         let fonts = c.fonts;
@@ -1127,33 +1503,32 @@ impl Ui {
         if !self.top.is_empty() {
             let from = fit(&self.top);
             let s = lerp(from, SMALL, t);
-            c.text_right(&self.top, x1, lerp(main_y, top_y, t), s, Regular, mix(p.text, p.dim, t), 1.0);
+            let quiet = if self.hover == Some(Act::Reopen) { p.op_ink } else { p.dim };
+            c.text_right(&self.top, x1, lerp(main_y, top_y, t), s, Regular, mix(p.text, quiet, t), 1.0);
         }
-        let (y, s, color) = if self.top.is_empty() {
-            (main_y, self.size, if self.ed.expr.is_empty() { mix(p.text, p.dim, 0.35) } else { p.text })
+        let shake = if self.shake < 1.0 { (self.shake * 22.0).sin() * 9.0 * (1.0 - self.shake) } else { 0.0 };
+        if self.top.is_empty() {
+            let mut dx = shake;
+            if self.slide < 1.0 && !self.caret_on() {
+                dx += (c.measure(&self.main, self.size, Regular) - c.measure(&self.before, self.size, Regular)) * (1.0 - ease(self.slide));
+            }
+            let color = if self.ed.expr.is_empty() { mix(p.text, p.dim, 0.35) } else { p.text };
+            c.unclip();
+            self.draw_line(c, p, Some(self.size), dx, main_y - self.size * 0.36, color, bg(126.0));
         } else {
             // Le résultat dépasse un peu sa place, puis se pose.
             let pop = (self.settle * std::f32::consts::PI).sin() * 0.05;
-            (lerp(note_y, main_y, t), lerp(SMALL + 1.0, target, t) * (1.0 + pop), mix(p.accent, p.text, t))
-        };
-        let mut x = x1;
-        if self.slide < 1.0 {
-            x += (c.measure(&self.main, s, Regular) - c.measure(&self.before, s, Regular)) * (1.0 - ease(self.slide));
+            let s = lerp(SMALL + 1.0, target, t) * (1.0 + pop);
+            c.text_right(&self.main, x1 + shake, lerp(note_y, main_y, t), s, Regular, mix(p.accent, p.text, t), 1.0);
+            c.unclip();
+            if c.measure(&self.main, s, Regular) > room + 1.0 {
+                fade(c, bg(126.0), x0, main_y - 34.0, 46.0, true);
+            }
+            if c.measure(&self.top, SMALL, Regular) > room + 1.0 && t > 0.9 {
+                fade(c, bg(83.0), x0, top_y - 18.0, 26.0, true);
+            }
         }
-        if self.shake < 1.0 {
-            x += (self.shake * 22.0).sin() * 9.0 * (1.0 - self.shake);
-        }
-        c.text_right(&self.main, x, y, s, Regular, color, 1.0);
         c.opacity = 1.0;
-        c.unclip();
-
-        // Fondu à gauche quand le texte dépasse.
-        if c.measure(&self.main, s, Regular) > room + 1.0 {
-            fade_left(c, p, x0, main_y - 34.0, 46.0);
-        }
-        if !self.top.is_empty() && c.measure(&self.top, SMALL, Regular) > room + 1.0 && t > 0.9 {
-            fade_left(c, p, x0, top_y - 18.0, 26.0);
-        }
 
         let rise = (1.0 - ease(self.note_t)) * 9.0;
         c.opacity = ease(self.note_t);
@@ -1165,7 +1540,35 @@ impl Ui {
             c.text_right(&self.note, x1, note_y + rise, 16.0, Medium, p.danger, 1.0);
         } else if !self.note.is_empty() {
             c.text_right(&self.note, x1, note_y + rise, SMALL + 1.0, Regular, p.accent, 1.0);
+        } else if self.can_undo_clear() {
+            c.opacity = ease(self.ghost_t);
+            let [x, y, w, h] = UNDO;
+            c.rrect(x, y, w, h, 10.0, p.text, if self.hover == Some(Act::Undo) { 0.1 } else { 0.0 });
+            c.text_right("Annuler", x + w - 8.0, y + 19.0, 14.0, Medium, p.op_ink, 1.0);
+            let (cx, cy) = (x + 19.0, y + h / 2.0);
+            c.polyline(&[(cx + 5.0, cy + 5.0), (cx + 5.0, cy - 1.5), (cx - 5.0, cy - 1.5)], 1.7, p.op_ink, 1.0);
+            c.polyline(&[(cx - 1.5, cy - 5.0), (cx - 5.0, cy - 1.5), (cx - 1.5, cy + 2.0)], 1.7, p.op_ink, 1.0);
         }
+        c.opacity = 1.0;
+    }
+
+    /// Place du nom d'un bouton.
+    fn tip_zone(&self, a: Act) -> Option<[f32; 4]> {
+        tip_text(a)?;
+        let k = self.keys.iter().find(|k| k.act == a)?;
+        Some([0.0, if k.style == Style::Icon { 41.0 } else { k.r[1] - 27.0 }, W, 26.0])
+    }
+    fn draw_tip(&self, c: &mut Canvas, p: &Palette) {
+        let Some(a) = self.hover.filter(|_| self.tip > TIP) else { return };
+        let (Some(t), Some(zone), Some(k)) = (tip_text(a), self.tip_zone(a), self.keys.iter().find(|k| k.act == a)) else { return };
+        if !c.touches(zone) {
+            return;
+        }
+        c.opacity = ease((self.tip - TIP) / (1.0 - TIP));
+        let w = c.measure(t, 12.5, Medium) + 18.0;
+        let x = (k.r[0] + k.r[2] / 2.0 - w / 2.0).clamp(6.0, W - 6.0 - w);
+        c.rrect(x, zone[1] + 1.0, w, 24.0, 8.0, mix(p.text, p.bg_top, 0.06), 1.0);
+        c.text(t, x + 9.0, zone[1] + 17.4, 12.5, Medium, p.bg_top, 1.0);
         c.opacity = 1.0;
     }
 
@@ -1175,7 +1578,8 @@ impl Ui {
             Act::Pin => self.pinned,
             Act::History => self.panel_open && self.kind == Panel::History,
             Act::Themes => self.panel_open && self.kind == Panel::Themes,
-            Act::Settings => self.panel_open && matches!(self.kind, Panel::Settings | Panel::Notes),
+            Act::Settings => self.panel_open && matches!(self.kind, Panel::Settings | Panel::Notes | Panel::Help),
+            Act::Convert => self.conv.open,
             _ => false,
         };
         let close = k.act == Act::Close;
@@ -1184,45 +1588,7 @@ impl Ui {
         let over = if close { 0xff_ff_ff } else { p.text };
         let color = if active { p.accent } else { mix(p.dim, over, k.hover) };
         let (cx, cy) = (x + w / 2.0, y + h / 2.0);
-        let l = 1.6;
-        match k.act {
-            Act::History => {
-                c.ring(cx, cy, 7.0, l, color, 1.0);
-                // L'aiguille fait un tour au clic.
-                let a = -std::f32::consts::FRAC_PI_2 + ease(k.ripple) * std::f32::consts::TAU;
-                c.line((cx, cy + 0.3), (cx + 4.2 * a.cos(), cy + 0.3 + 4.2 * a.sin()), l, color, 1.0);
-                c.line((cx, cy + 0.3), (cx + 3.0, cy + 1.8), l, color, 1.0);
-            }
-            Act::Themes => {
-                c.ring(cx, cy, 7.0, l, color, 1.0);
-                c.clip(cx, cy - 8.0, 9.0, 16.0);
-                c.rrect(cx - 7.0, cy - 7.0, 14.0, 14.0, 7.0, color, 1.0);
-                c.unclip();
-            }
-            Act::Pin => {
-                // L'épingle se plante au clic.
-                let cy = cy - (1.0 - ease(k.ripple)) * 4.0;
-                c.line((cx - 3.0, cy - 7.0), (cx + 3.0, cy - 7.0), l, color, 1.0);
-                c.polyline(&[(cx - 2.3, cy - 7.0), (cx - 2.3, cy - 2.0), (cx - 5.0, cy + 1.6), (cx + 5.0, cy + 1.6), (cx + 2.3, cy - 2.0), (cx + 2.3, cy - 7.0)], l, color, 1.0);
-                c.line((cx, cy + 1.6), (cx, cy + 7.2), l, color, 1.0);
-            }
-            Act::Settings => {
-                // L'engrenage tourne d'un cran au clic.
-                let turn = ease(k.ripple) * std::f32::consts::FRAC_PI_4;
-                c.ring(cx, cy, 5.1, l, color, 1.0);
-                c.ring(cx, cy, 1.9, 1.4, color, 1.0);
-                for i in 0..8 {
-                    let a = turn + i as f32 * std::f32::consts::FRAC_PI_4;
-                    let (sin, cos) = a.sin_cos();
-                    c.line((cx + 5.9 * cos, cy + 5.9 * sin), (cx + 7.0 * cos, cy + 7.0 * sin), 2.2, color, 1.0);
-                }
-            }
-            Act::Minimize => c.line((cx - 5.0, cy), (cx + 5.0, cy), l, color, 1.0),
-            _ => {
-                c.line((cx - 4.5, cy - 4.5), (cx + 4.5, cy + 4.5), l, color, 1.0);
-                c.line((cx - 4.5, cy + 4.5), (cx + 4.5, cy - 4.5), l, color, 1.0);
-            }
-        }
+        draw_glyph(c, k.act, cx, cy, k.ripple, color);
     }
 
     fn draw_pill(&self, c: &mut Canvas, p: &Palette) {
@@ -1233,7 +1599,7 @@ impl Ui {
         let y = y - (1.0 - self.pill) * 12.0;
         let quiet = mix(p.key_op, p.glow, self.pill_hover * 0.1);
         let (text, fill, ink) = match (&self.phase, &self.news) {
-            (Phase::Ready, Some(n)) => (format!("Installer {}", n.version), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
+            (Phase::Ready, Some(_)) => ("Installer".to_string(), mix(p.accent, p.glow, self.pill_hover * 0.16), p.accent_ink),
             (Phase::Downloading(n), _) => (format!("{n} %"), p.key_op, p.op_ink),
             (Phase::Installing, _) => ("Installation…".into(), p.key_op, p.op_ink),
             (Phase::Failed, _) => ("Réessayer".into(), quiet, p.danger),
@@ -1264,6 +1630,10 @@ impl Ui {
             Panel::Themes => "Thèmes",
             Panel::Settings => "Paramètres",
             Panel::Notes => "Historique des mises à jour",
+            Panel::Help => "Comment utiliser Calco",
+            Panel::Kinds => "Que veux tu convertir ?",
+            Panel::Units(0) => "Convertir depuis",
+            Panel::Units(_) => "Convertir vers",
         };
         let mut x = PAD + 8.0;
         if let Some([rx, ry, rw, rh]) = self.return_rect() {
@@ -1289,7 +1659,8 @@ impl Ui {
             Panel::History => self.draw_history(c, p, dy),
             Panel::Themes => self.draw_themes(c, p, dy),
             Panel::Settings => self.draw_settings(c, p, dy),
-            Panel::Notes => {
+            Panel::Kinds | Panel::Units(_) => self.draw_picks(c, p, dy),
+            Panel::Notes | Panel::Help => {
                 if let Some(s) = &self.sheet {
                     let (a, d) = self.arrive(0);
                     c.opacity = a;
@@ -1384,6 +1755,78 @@ impl Ui {
     }
 }
 
+/// Part du délai avant que le nom d'un bouton apparaisse.
+const TIP: f32 = 0.75;
+/// Nom d'un bouton sans texte, avec sa touche au clavier.
+fn tip_text(a: Act) -> Option<&'static str> {
+    Some(match a {
+        Act::History => "Historique (H)",
+        Act::Themes => "Thèmes (T)",
+        Act::Pin => "Toujours au dessus",
+        Act::Settings => "Paramètres et aide (S)",
+        Act::Convert => "Convertir (C)",
+        Act::Science => "Fonctions scientifiques (F)",
+        Act::Angle => "Degrés ou radians",
+        _ => return None,
+    })
+}
+
+/// Touches qui réagissent dès l'appui.
+fn instant(a: Act) -> bool {
+    matches!(a, Act::Ch(_) | Act::Paren | Act::Sign | Act::Back | Act::Clear | Act::Equals | Act::Inverse)
+}
+
+/// Dessin d'un bouton du haut, centré sur un point. `ripple` va de 0 à 1 après un clic.
+fn draw_glyph(c: &mut Canvas, a: Act, cx: f32, cy: f32, ripple: f32, color: u32) {
+    let l = 1.6;
+    match a {
+        Act::History => {
+            c.ring(cx, cy, 7.0, l, color, 1.0);
+            // L'aiguille fait un tour au clic.
+            let turn = -std::f32::consts::FRAC_PI_2 + ease(ripple) * std::f32::consts::TAU;
+            c.line((cx, cy + 0.3), (cx + 4.2 * turn.cos(), cy + 0.3 + 4.2 * turn.sin()), l, color, 1.0);
+            c.line((cx, cy + 0.3), (cx + 3.0, cy + 1.8), l, color, 1.0);
+        }
+        Act::Themes => {
+            c.ring(cx, cy, 7.0, l, color, 1.0);
+            c.clip(cx, cy - 8.0, 9.0, 16.0);
+            c.rrect(cx - 7.0, cy - 7.0, 14.0, 14.0, 7.0, color, 1.0);
+            c.unclip();
+        }
+        Act::Pin => {
+            // L'épingle se plante au clic.
+            let cy = cy - (1.0 - ease(ripple)) * 4.0;
+            c.line((cx - 3.0, cy - 7.0), (cx + 3.0, cy - 7.0), l, color, 1.0);
+            c.polyline(&[(cx - 2.3, cy - 7.0), (cx - 2.3, cy - 2.0), (cx - 5.0, cy + 1.6), (cx + 5.0, cy + 1.6), (cx + 2.3, cy - 2.0), (cx + 2.3, cy - 7.0)], l, color, 1.0);
+            c.line((cx, cy + 1.6), (cx, cy + 7.2), l, color, 1.0);
+        }
+        Act::Settings => {
+            // L'engrenage tourne d'un cran au clic.
+            let turn = ease(ripple) * std::f32::consts::FRAC_PI_4;
+            c.ring(cx, cy, 5.1, l, color, 1.0);
+            c.ring(cx, cy, 1.9, 1.4, color, 1.0);
+            for i in 0..8 {
+                let a = turn + i as f32 * std::f32::consts::FRAC_PI_4;
+                let (sin, cos) = a.sin_cos();
+                c.line((cx + 5.9 * cos, cy + 5.9 * sin), (cx + 7.0 * cos, cy + 7.0 * sin), 2.2, color, 1.0);
+            }
+        }
+        Act::Convert => {
+            // Les flèches glissent au clic.
+            let d = (1.0 - ease(ripple)) * 5.0;
+            for (s, y) in [(1.0, -3.2), (-1.0, 3.2)] {
+                c.line((cx - s * (6.5 + d), cy + y), (cx + s * (6.5 - d), cy + y), l, color, 1.0);
+                c.line((cx + s * (6.5 - d), cy + y), (cx + s * (3.2 - d), cy + y - s * 3.4), l, color, 1.0);
+            }
+        }
+        Act::Minimize => c.line((cx - 5.0, cy), (cx + 5.0, cy), l, color, 1.0),
+        _ => {
+            c.line((cx - 4.5, cy - 4.5), (cx + 4.5, cy + 4.5), l, color, 1.0);
+            c.line((cx - 4.5, cy + 4.5), (cx + 4.5, cy - 4.5), l, color, 1.0);
+        }
+    }
+}
+
 /// Garde la fin du calcul quand il est trop long.
 fn shorten(c: &Canvas, t: &str, size: f32, room: f32) -> String {
     if c.measure(t, size, Regular) <= room {
@@ -1399,16 +1842,17 @@ fn shorten(c: &Canvas, t: &str, size: f32, room: f32) -> String {
     format!("…{}", &t[start..])
 }
 
-fn fade_left(c: &mut Canvas, p: &Palette, x: f32, y: f32, h: f32) {
-    let bg = mix(p.bg_top, p.bg_bottom, (y + h / 2.0) / H);
+/// Efface doucement le bord gauche ou droit d'un texte trop long.
+fn fade(c: &mut Canvas, bg: u32, x: f32, y: f32, h: f32, left: bool) {
     for i in 0..28 {
         c.clip(x + i as f32, y, 1.0, h);
-        c.rrect(x + i as f32 - 4.0, y - 4.0, 9.0, h + 8.0, 0.0, bg, 1.0 - i as f32 / 28.0);
+        let t = i as f32 / 28.0;
+        c.rrect(x + i as f32 - 4.0, y - 4.0, 9.0, h + 8.0, 0.0, bg, if left { 1.0 - t } else { t });
     }
     c.unclip();
 }
 
-fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32) {
+fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32, on: bool) {
     if seen <= 0.0 {
         return;
     }
@@ -1421,6 +1865,7 @@ fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32) {
         Style::Op => (p.key_op, p.op_ink),
         Style::Equals => (p.accent, p.accent_ink),
         Style::Clear => (p.key_op, p.danger),
+        _ if on => (p.key_op, p.accent),
         _ => (p.key_op, p.op_ink),
     };
     let d = k.press * 2.6;
@@ -1477,6 +1922,27 @@ fn draw_key(c: &mut Canvas, p: &Palette, k: &Key, wave: f32, seen: f32) {
             let t = if k.act == Act::Ch('π') { "π" } else { "√" };
             label(c, t, 20.0, Medium);
         }
+        Act::Ch(f @ ('i' | 'o' | 'a')) => {
+            let t = match f {
+                'i' => "sin",
+                'o' => "cos",
+                _ => "tan",
+            };
+            let w = c.measure(t, 15.0, Medium);
+            let x = cx - (w + 11.0) / 2.0;
+            c.text(t, x, cy + 5.5, 15.0, Medium, ink, 1.0);
+            c.text("−1", x + w + 1.0, cy - 0.5, 9.5, Medium, ink, 1.0);
+        }
+        Act::Ch('s') => label(c, "sin", 15.0, Medium),
+        Act::Ch('c') => label(c, "cos", 15.0, Medium),
+        Act::Ch('t') => label(c, "tan", 15.0, Medium),
+        Act::Ch('n') => label(c, "ln", 15.0, Medium),
+        Act::Ch('g') => label(c, "log", 15.0, Medium),
+        Act::Ch('!') => label(c, "n!", 15.0, Medium),
+        Act::Ch('e') => label(c, "e", 17.0, Medium),
+        Act::Inverse => label(c, "1/x", 15.0, Medium),
+        Act::Science => label(c, "f(x)", 16.0, Medium),
+        Act::Angle => label(c, if on { "Rad" } else { "Deg" }, 15.0, Medium),
         Act::Ch(ch) => {
             let size = if k.style == Style::Digit { 24.0 } else { 21.0 };
             label(c, ch.encode_utf8(&mut [0; 4]), size, if k.style == Style::Digit { Regular } else { Medium });

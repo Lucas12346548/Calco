@@ -14,8 +14,9 @@ fn main() {
 mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
-    use calco_core::ui::{Act, Effect, H, Phase, Prefs, Ui, W};
-    use calco_core::notes;
+    use calco_core::ui::{Act, Effect, H, Net, Phase, Prefs, Ui, W};
+    use calco_core::units::Rates;
+    use calco_core::{notes, touche};
     use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader};
@@ -203,6 +204,17 @@ mod win {
         unsafe {
             let inst = GetModuleHandleW(null());
             let class = wide("CalcoWindow");
+            // Touche Calculatrice du clavier : un Calco déjà ouvert passe devant.
+            if std::env::args().any(|a| a == touche::WORD) {
+                let open = FindWindowW(class.as_ptr(), null());
+                if !open.is_null() {
+                    if IsIconic(open) != 0 {
+                        ShowWindow(open, SW_RESTORE);
+                    }
+                    SetForegroundWindow(open);
+                    return;
+                }
+            }
             let title = wide("Calco");
             let icon = 1usize as *const u16;
             let wc = WNDCLASSEXW {
@@ -258,6 +270,12 @@ mod win {
                     ui.set_news(&label(known), &[], &fonts);
                 }
             }
+            if let Some(r) = reg_text("Taux").and_then(|t| Rates::read(&t)) {
+                ui.set_rates(r);
+            }
+            if !updates {
+                ui.set_net(Net::Never);
+            }
             let auto = ui.prefs().auto;
             ui.show_notes(&unread_notes());
             let mut app = App {
@@ -286,7 +304,7 @@ mod win {
             // Lance l'animation d'ouverture.
             with(|a| a.wake(hwnd));
             if updates && auto {
-                ask_updater(hwnd, false);
+                ask_updater(hwnd, Ask::Check);
             }
 
             let mut m: MSG = zeroed();
@@ -357,6 +375,26 @@ mod win {
         }
     }
 
+    fn reg_text(name: &str) -> Option<String> {
+        let (mut buf, mut n) = ([0u16; 1024], 2048u32);
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER, wide("Software\\Calco").as_ptr(), wide(name).as_ptr(),
+                RRF_RT_REG_SZ, null_mut(), buf.as_mut_ptr().cast(), &mut n,
+            )
+        };
+        (r == 0).then(|| String::from_utf16_lossy(&buf[..(n as usize / 2).saturating_sub(1)]))
+    }
+    fn reg_set_text(name: &str, v: &str) {
+        let v = wide(v);
+        unsafe {
+            RegSetKeyValueW(
+                HKEY_CURRENT_USER, wide("Software\\Calco").as_ptr(), wide(name).as_ptr(),
+                REG_SZ, v.as_ptr().cast(), v.len() as u32 * 2,
+            );
+        }
+    }
+
     fn read_prefs() -> Prefs {
         let d = Prefs::default();
         Prefs {
@@ -366,6 +404,11 @@ mod win {
             light: reg_get("Clair", d.light as u32) as usize,
             animations: reg_get("Animations", d.animations as u32) != 0,
             auto: reg_get("Auto", d.auto as u32) != 0,
+            science: reg_get("Fonctions", d.science as u32) != 0,
+            rad: reg_get("Radians", d.rad as u32) != 0,
+            convert: reg_get("Conversion", d.convert),
+            // Le registre de Windows fait foi : un autre programme peut avoir repris la touche.
+            calc_key: std::env::current_exe().is_ok_and(|e| touche::is_on(&e)),
         }
     }
     fn save_prefs(p: Prefs) {
@@ -376,6 +419,9 @@ mod win {
             ("Clair", p.light as u32),
             ("Animations", p.animations as u32),
             ("Auto", p.auto as u32),
+            ("Fonctions", p.science as u32),
+            ("Radians", p.rad as u32),
+            ("Conversion", p.convert),
         ] {
             reg_set(name, v);
         }
@@ -417,11 +463,21 @@ mod win {
         Checked(u32, Vec<String>),
         /// Fin d'un téléchargement. L'installateur est lancé si le code vaut 0.
         Installed(u32),
+        /// Taux de change lus, ou code d'échec.
+        Rates(Result<String, u32>),
     }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Ask {
+        Check,
+        Install,
+        Rates,
+    }
+    /// Les taux changent une fois par jour : ils sont relus au plus toutes les six heures.
+    const RATES_AGE: u32 = 6 * 3600;
     static NEWS: Mutex<Vec<News>> = Mutex::new(Vec::new());
 
     /// Lance Calco-maj.exe et attend sa réponse dans un fil qui se ferme ensuite.
-    fn ask_updater(hwnd: HWND, install: bool) {
+    fn ask_updater(hwnd: HWND, ask: Ask) {
         let window = hwnd as usize;
         let tell = move |n: News| {
             if let Ok(mut q) = NEWS.lock() {
@@ -430,16 +486,27 @@ mod win {
             unsafe { PostMessageW(window as HWND, WM_NEWS, 0, 0) };
         };
         std::thread::spawn(move || {
-            let mut notes = Vec::new();
-            let code = run_updater(if install { "installer" } else { "verifier" }, |line| {
+            let (mut notes, mut rates) = (Vec::new(), None);
+            let word = match ask {
+                Ask::Check => "verifier",
+                Ask::Install => "installer",
+                Ask::Rates => "taux",
+            };
+            let code = run_updater(word, |line| {
                 if let Some(n) = line.strip_prefix("P ").and_then(|n| n.parse().ok()) {
                     tell(News::Percent(n));
                 } else if let Some(n) = line.strip_prefix("note=") {
                     notes.push(n.to_string());
+                } else if let Some(t) = line.strip_prefix("taux=") {
+                    rates = Some(t.to_string());
                 }
             });
             let code = code.unwrap_or(FAILED);
-            tell(if install { News::Installed(code) } else { News::Checked(code, notes) });
+            tell(match ask {
+                Ask::Check => News::Checked(code, notes),
+                Ask::Install => News::Installed(code),
+                Ask::Rates => News::Rates(rates.ok_or(code)),
+            });
         });
     }
     fn run_updater(word: &str, mut line: impl FnMut(&str)) -> Option<u32> {
@@ -462,6 +529,15 @@ mod win {
         let all = NEWS.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
         for n in all {
             match n {
+                News::Rates(Ok(t)) => match Rates::read(&t) {
+                    Some(r) => {
+                        reg_set_text("Taux", &t);
+                        reg_set("TauxLe", now());
+                        a.ui.set_rates(r);
+                    }
+                    None => a.ui.set_net(Net::Offline),
+                },
+                News::Rates(Err(_)) => a.ui.set_net(Net::Offline),
                 News::Percent(n) => a.ui.set_phase(Phase::Downloading(n)),
                 // L'installateur ferme Calco. S'il n'y arrive pas, le bouton revient.
                 News::Installed(UP_TO_DATE) => {
@@ -510,8 +586,26 @@ mod win {
                         save_prefs(p);
                     }
                 }
-                Effect::Check => ask_updater(hwnd, false),
-                Effect::Update => ask_updater(hwnd, true),
+                Effect::Rates => {
+                    if let Some(p) = with(|a| a.ui.prefs()) {
+                        save_prefs(p);
+                    }
+                    let old = now().saturating_sub(reg_get("TauxLe", 0)) > RATES_AGE;
+                    if old && updater().is_some() {
+                        with(|a| {
+                            a.ui.set_net(Net::Loading);
+                            a.wake(hwnd);
+                        });
+                        ask_updater(hwnd, Ask::Rates);
+                    }
+                }
+                Effect::CalcKey(on) => {
+                    if let Ok(e) = std::env::current_exe() {
+                        touche::set(&e, on);
+                    }
+                }
+                Effect::Check => ask_updater(hwnd, Ask::Check),
+                Effect::Update => ask_updater(hwnd, Ask::Install),
                 Effect::Pin(on) => {
                     let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
                     SetWindowPos(hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -656,6 +750,10 @@ mod win {
                         }
                     });
                 }
+                WM_SETCURSOR if lp as u32 & 0xffff == HTCLIENT && with(|a| a.ui.over_text()) == Some(true) => {
+                    SetCursor(LoadCursorW(null_mut(), IDC_IBEAM));
+                    return 1;
+                }
                 WM_MOUSELEAVE => {
                     with(|a| {
                         a.tracking = false;
@@ -696,6 +794,10 @@ mod win {
                                 Effect::None
                             });
                         }
+                        '\u{1a}' => act(hwnd, |u| u.act(Act::Undo)),
+                        '\u{19}' => act(hwnd, |u| u.act(Act::Redo)),
+                        'c' | 'C' => act(hwnd, |u| u.act(Act::Convert)),
+                        'f' | 'F' => act(hwnd, |u| u.act(Act::Science)),
                         't' | 'T' => act(hwnd, |u| u.act(Act::Themes)),
                         's' | 'S' => act(hwnd, |u| u.act(Act::Settings)),
                         'h' | 'H' => act(hwnd, |u| u.act(Act::History)),
@@ -707,14 +809,23 @@ mod win {
                     }
                 }
                 WM_KEYDOWN => match wp as u16 {
-                    VK_DELETE => act(hwnd, |u| u.act(Act::Clear)),
+                    VK_DELETE => act(hwnd, |u| u.act(Act::Delete)),
+                    VK_F1 => act(hwnd, |u| u.act(Act::Help)),
+                    VK_LEFT => act(hwnd, |u| u.act(Act::Left)),
+                    VK_RIGHT => act(hwnd, |u| u.act(Act::Right)),
                     VK_F9 => act(hwnd, |u| u.act(Act::Sign)),
                     VK_UP => scroll(hwnd, 1.0),
                     VK_DOWN => scroll(hwnd, -1.0),
                     VK_PRIOR => scroll(hwnd, 5.0),
                     VK_NEXT => scroll(hwnd, -5.0),
-                    VK_HOME => scroll(hwnd, 9999.0),
-                    VK_END => scroll(hwnd, -9999.0),
+                    k @ (VK_HOME | VK_END) => {
+                        let up = k == VK_HOME;
+                        if with(|a| a.ui.has_list()) == Some(true) {
+                            scroll(hwnd, if up { 9999.0 } else { -9999.0 });
+                        } else {
+                            act(hwnd, |u| u.act(if up { Act::Begin } else { Act::End }));
+                        }
+                    }
                     _ => {}
                 },
                 WM_SIZE => {

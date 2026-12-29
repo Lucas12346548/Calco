@@ -15,6 +15,10 @@ enum Row {
     Kind(Kind),
     Title(String),
     Text(String),
+    /// Titre d'une partie de l'aide.
+    Head(&'static str),
+    /// Bouton expliqué.
+    Icon(Act),
 }
 
 /// Des notes déjà coupées en lignes, avec leur place.
@@ -23,7 +27,61 @@ pub(super) struct Sheet {
     pub h: f32,
 }
 
+/// Mode d'emploi, dans les paramètres. Un bouton, un titre, une explication. Sans explication, c'est un titre de partie.
+const HELP: [(Option<Act>, &str, &str); 26] = [
+    (None, "Les boutons du haut", ""),
+    (Some(Act::History), "Historique", "Tes derniers calculs. Clique sur une ligne pour reprendre son résultat."),
+    (Some(Act::Themes), "Thèmes", "Change les couleurs."),
+    (Some(Act::Pin), "Épingle", "Garde Calco au dessus des autres fenêtres."),
+    (Some(Act::Settings), "Paramètres", "Les réglages, les mises à jour et cette aide."),
+    (Some(Act::Convert), "Convertir", "Argent, longueurs, poids, températures et plus. Clique encore pour revenir à la calculatrice."),
+    (None, "Calculer", ""),
+    (None, "Corriger une erreur", "Clique sur le chiffre à changer, ou utilise les flèches gauche et droite. Tape pour ajouter, Retour arrière pour effacer."),
+    (None, "Revenir en arrière", "Ctrl + Z annule, Ctrl + Y rétablit. Après la touche C, clique sur Annuler."),
+    (None, "Modifier après le signe égal", "Clique sur le petit calcul au dessus du résultat, ou appuie sur la flèche gauche."),
+    (None, "Copier", "Clique sur le résultat, ou Ctrl + C. Ctrl + V colle un calcul."),
+    (None, "Pourcentages", "200 + 10 % donne 220. 200 × 10 % donne 20."),
+    (None, "Convertir", ""),
+    (None, "Trois étapes", "Choisis le type en haut à gauche, tape ton nombre, choisis les unités à gauche des nombres. Le résultat arrive tout seul."),
+    (None, "Inverser", "Les deux flèches en haut à droite échangent les unités."),
+    (None, "Argent", "Les taux viennent de la Banque centrale européenne. Ils changent une fois par jour ouvré. Sans Internet, Calco garde les derniers et montre leur date."),
+    (None, "Fonctions scientifiques", ""),
+    (None, "La touche f(x)", "Ouvre et ferme les fonctions. Appuie sur sin, tape 30, puis égal : 0,5."),
+    (None, "Deg et Rad", "Deg compte les angles en degrés, Rad en radians. Clique dessus pour changer."),
+    (None, "sin⁻¹, cos⁻¹, tan⁻¹", "Retrouvent l'angle. sin⁻¹ de 0,5 donne 30."),
+    (None, "ln, log et e", "Logarithme népérien, logarithme décimal, et le nombre e. log de 1 000 donne 3."),
+    (None, "n! et 1/x", "Tape 5 puis n! : 120. Tape 4 puis 1/x : 0,25."),
+    (None, "Au clavier", ""),
+    (None, "Ouvrir", "C convertir, F fonctions, H historique, T thèmes, S paramètres, F1 aide."),
+    (None, "Taper", "R racine, P pi, ^ puissance, ! factorielle, F9 change le signe."),
+    (None, "Fermer", "Échap ferme ce qui est ouvert, puis efface le calcul."),
+];
+
 impl Sheet {
+    pub fn help(room: f32) -> Self {
+        let fonts = Fonts::load();
+        let (mut rows, mut y) = (Vec::new(), 0.0);
+        for (icon, title, text) in HELP {
+            if text.is_empty() {
+                y += if y > 0.0 { 14.0 } else { 0.0 };
+                rows.push((y + 15.0, Row::Head(title)));
+                y += 30.0;
+                continue;
+            }
+            if let Some(a) = icon {
+                rows.push((y + 13.0, Row::Icon(a)));
+            }
+            rows.push((y + 13.0, Row::Title(title.into())));
+            y += LINE;
+            for l in fonts.wrap(text, TEXT, Regular, room - INDENT) {
+                rows.push((y + 13.0, Row::Text(l)));
+                y += LINE;
+            }
+            y += 8.0;
+        }
+        Self { rows, h: y }
+    }
+
     /// `heads` : écrire le numéro au dessus de chaque version.
     pub fn new(all: &[Release], room: f32, heads: bool) -> Self {
         let fonts = Fonts::load();
@@ -76,6 +134,11 @@ impl Sheet {
                 Row::Kind(k) => {
                     draw_kind(c, p, *k, x + 10.0, y - 4.8);
                     c.text(k.name(), x + INDENT, y, 13.0, Medium, p.op_ink, 1.0);
+                }
+                Row::Head(t) => c.text(t, x, y, 16.0, Medium, p.op_ink, 1.0),
+                Row::Icon(a) => {
+                    c.rrect(x - 3.0, y - 17.0, 26.0, 26.0, 8.0, mix(p.panel, p.key_op, 0.9), 1.0);
+                    draw_glyph(c, *a, x + 10.0, y - 4.0, 1.0, p.op_ink);
                 }
                 Row::Title(t) => c.text(t, x + INDENT, y, TITLE, Medium, p.text, 1.0),
                 Row::Text(t) => c.text(t, x + INDENT, y, TEXT, Regular, p.dim, 1.0),

@@ -71,7 +71,14 @@ $avant = (Get-Process -Id $calco.Id).TotalProcessorTime.TotalMilliseconds
 Start-Sleep 5
 $apres = (Get-Process -Id $calco.Id).TotalProcessorTime.TotalMilliseconds
 Write-Host "Processeur au repos : $($apres - $avant) ms en 5 secondes"
-if ($max -ge 5) { throw "Calco dépasse 5 Mo : $max" }
+# Chaque écran de Calco reste sous 2 Mo.
+$h = Fenetre 'CalcoWindow'
+foreach ($e in @(@('fonctions', 'f'), @('convertisseur', 'c'), @('thèmes', 't'), @('historique', 'h'), @('paramètres', 's'))) {
+    [Mes]::Keys($h, $e[1], 20); Start-Sleep 1; $max = [math]::Max($max, (Mesure "avec $($e[0])" $calco.Id)); if ($e[1] -notin 'f', 'c') { [Mes]::Keys($h, "$([char]27)", 20) }
+}
+[Mes]::Key($h, 0x70); Start-Sleep 1; $max = [math]::Max($max, (Mesure 'avec l''aide' $calco.Id))
+[Mes]::Keys($h, "$([char]27)fc", 60); Start-Sleep 1
+if ($max -ge 2) { throw "Calco dépasse 2 Mo : $max" }
 
 # Le vrai programme lit la vraie fiche sur GitHub. Il est toujours au moins aussi récent.
 if ((Code 'verifier') -ne 0) { throw 'la recherche sur GitHub ne répond pas' }
@@ -95,7 +102,8 @@ try {
     $h = Fenetre 'CalcoWindow'
     [void][Mes]::SetForegroundWindow($h)
     [Mes]::Click($h, 135, 23); Start-Sleep 1
-    [Mes]::Click($h, 170, 460); Start-Sleep 3
+    [Mes]::Key($h, 0x23); Start-Sleep 1
+    [Mes]::Click($h, 170, 463); Start-Sleep 3
     Photo $h (Join-Path $PWD 'maj-trouvee.png')
     if ((Get-ItemProperty 'HKCU:\Software\Calco').Disponible -ne 9000000) { throw 'le bouton Vérifier maintenant ne marche pas' }
     [Mes]::Click($h, 207, 23)
@@ -107,7 +115,14 @@ try {
     if ((Code 'installer') -ne 1) { throw 'un installateur modifié a été accepté' }
     Set-Content $fiche '<html>'
     if ((Code 'verifier') -ne 1) { throw 'une fiche abîmée a été acceptée' }
+    # Taux de change : bons, abîmés, absents.
+    $banque = Join-Path $PWD 'site/stats/eurofxref'; New-Item -ItemType Directory -Force $banque | Out-Null
+    Set-Content "$banque/eurofxref-daily.xml" "<Cube><Cube time='2026-12-28'><Cube currency='USD' rate='1.0677'/></Cube></Cube>"
+    if ((Code 'taux') -ne 0) { throw 'taux refusés' }
+    Set-Content "$banque/eurofxref-daily.xml" '<html>'
+    if ((Code 'taux') -ne 1) { throw 'des taux abîmés ont été acceptés' }
     $env:CALCO_ESSAI_PORT = '9'
+    if ((Code 'taux') -ne 2) { throw 'taux : l absence de connexion n est pas reconnue' }
     if ((Code 'verifier') -ne 2) { throw 'l absence de connexion n est pas reconnue' }
     $env:CALCO_ESSAI_PORT = '8765'
     # L'historique revient après la mise à jour : Calco le redonne quand on lui demande de se fermer.

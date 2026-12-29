@@ -135,11 +135,15 @@ Write-Host "Coupures : 60 essais, aucun fichier abîmé. Ancienne version entiè
 $q = Start-Process $setup '/S' -PassThru -Wait
 if ((Get-FileHash $exe).Hash -ne $neuf['Calco.exe'] -or (Get-ChildItem $dossier -Filter '*.nouveau')) { throw 'la reprise après coupure a échoué' }
 
+# La touche Calculatrice suit Calco, puis part avec lui.
+$app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\18'
+New-Item -Force $app | Out-Null; New-ItemProperty -Force $app -Name ShellExecute -Value "`"$exe`" /TOUCHE" | Out-Null
 # Autre dossier, avec espaces et accents. L'ancien dossier est nettoyé, les raccourcis suivent.
 $autre = 'C:\Été à la plage\Mes outils préférés'
 $q = Start-Process $setup -ArgumentList '/S', '/D', "`"$autre`"" -PassThru -Wait
 if ($q.ExitCode -ne 0 -or -not (Test-Path "$autre\Calco\Calco.exe") -or (Test-Path $dossier)) { throw 'dossier avec accents' }
 if ((Lien $bureau) -ne "$autre\Calco\Calco.exe" -or (Get-ItemProperty $cle).InstallLocation -ne "$autre\Calco") { throw 'raccourci ou fiche de l ancien dossier' }
+if ((Get-ItemProperty $app).ShellExecute -ne "`"$autre\Calco\Calco.exe`" /TOUCHE") { throw 'la touche Calculatrice ne suit pas' }
 Write-Host "Dossier avec espaces et accents : bon, $((Get-ItemProperty $cle).UninstallString)"
 
 # Netteté : la fenêtre à quatre échelles.
@@ -161,7 +165,7 @@ $h = Fenetre 'CalcoInstallateur'; Start-Sleep 1
 [Mes]::Key($h, 13)
 Attendre 'désinstallation' 20 { [Mes]::Title($h) -eq 'Calco est désinstallé' }
 Start-Sleep 1; Photo $h "$Captures/7-desinstalle.png"; [Mes]::Key($h, 27)
-foreach ($x in "$autre\Calco", $cle, 'HKCU:\Software\Calco', $bureau, $menu) { if (Test-Path $x) { throw "il reste $x" } }
+foreach ($x in "$autre\Calco", $cle, 'HKCU:\Software\Calco', $bureau, $menu, $app) { if (Test-Path $x) { throw "il reste $x" } }
 if (-not (Test-Path $autre)) { throw 'un dossier de l utilisateur a été effacé' }
 $q = Start-Process $setup '/S' -PassThru -Wait; Vider
 if ((Get-ChildItem $env:TEMP -Filter 'Calco-desinstallation-*').Count -gt 1) { throw 'les copies temporaires s accumulent' }

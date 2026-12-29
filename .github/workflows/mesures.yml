@@ -25,7 +25,7 @@ jobs:
         run: ./essais/windows.ps1
       - shell: pwsh
         if: always()
-        timeout-minutes: 10
+        timeout-minutes: 14
         run: ./essais/fonctions.ps1
       - shell: pwsh
         if: always()

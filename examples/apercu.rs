@@ -64,6 +64,64 @@ fn main() {
     ui.act(Act::Notes);
     while ui.tick(0.016) {}
     shot("versions", 2.0, &ui);
+    // Nouvelles fonctions : curseur, retour en arrière, fonctions, conversions et aide.
+    let rates = calco_core::units::Rates::read("2026-12-28 USD=1.0677 GBP=0.83538 CHF=0.9237 CAD=1.5321 JPY=173.58 AUD=1.6424").unwrap();
+    for (theme, end) in [(0, ""), (6, "-clair")] {
+        let new = || {
+            let mut ui = Ui::new();
+            ui.set_prefs(Prefs { theme, ..Prefs::default() }, false);
+            while ui.tick(0.016) {}
+            ui
+        };
+        let save = |name: &str, ui: &mut Ui| {
+            while ui.tick(0.016) {}
+            // La taille du texte se cale au premier dessin.
+            ui.draw(&mut Canvas::new(&mut vec![0; (W * H) as usize], W as i32, H as i32, 1.0, &fonts));
+            while ui.tick(0.016) {}
+            shot(&format!("{name}{end}"), 2.0, ui);
+        };
+        let mut ui = new();
+        keys(&mut ui, "1250*1.2+89.9");
+        for _ in 0..6 {
+            ui.act(Act::Left);
+        }
+        save("curseur", &mut ui);
+        keys(&mut ui, "+123456789*987654321");
+        save("curseur-long", &mut ui);
+        ui.act(Act::Clear);
+        save("annuler", &mut ui);
+        let mut ui = new();
+        ui.act(Act::Science);
+        for c in ['s', '3', '0', ')', '+', 'g', '1', '0', '0'] {
+            ui.act(Act::Ch(c));
+        }
+        save("science", &mut ui);
+        let mut ui = new();
+        ui.act(Act::Convert);
+        ui.act(Act::Kinds);
+        save("types", &mut ui);
+        ui.act(Act::Kind(0));
+        ui.set_rates(rates.clone());
+        keys(&mut ui, "25*2");
+        save("argent", &mut ui);
+        ui.act(Act::Side(1));
+        save("monnaies", &mut ui);
+        ui.act(Act::Return);
+        ui.act(Act::Kind(1));
+        keys(&mut ui, "+2");
+        ui.act(Act::Left);
+        save("longueur", &mut ui);
+        ui.act(Act::Help);
+        save("aide", &mut ui);
+        ui.wheel(-7.0);
+        save("aide-2", &mut ui);
+        let mut ui = new();
+        ui.pointer_move(156.0, 20.0);
+        save("nom", &mut ui);
+        ui.set_can_update(true);
+        ui.act(Act::Settings);
+        save("reglages", &mut ui);
+    }
     // Un Calco par thème.
     for i in 0..calco_core::theme::COUNT {
         let mut ui = Ui::new();

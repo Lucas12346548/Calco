@@ -10,8 +10,10 @@ pub(super) const NOTE_W: f32 = CARD_W - 2.0 * IN - 12.0;
 const ROW: f32 = 48.0;
 const LINE: f32 = 18.0;
 /// Débuts des blocs dans la liste.
-const LOOK_Y: f32 = 24.0;
-const UPD_Y: f32 = LOOK_Y + 3.0 * ROW + 40.0;
+const HELP_Y: f32 = 2.0;
+const LOOK_Y: f32 = HELP_Y + ROW + 36.0;
+const KEY_Y: f32 = LOOK_Y + 3.0 * ROW + 36.0;
+const UPD_Y: f32 = KEY_Y + ROW + 36.0;
 const INFO_Y: f32 = UPD_Y + ROW + 6.0;
 const CHECK_Y: f32 = INFO_Y + 3.0 * 27.0 + 6.0;
 const CHECK_H: f32 = 38.0;
@@ -19,12 +21,12 @@ const NEWS_Y: f32 = CHECK_Y + CHECK_H + 30.0;
 /// Espace avant la ligne « Historique des mises à jour ».
 const GAP: f32 = 8.0;
 
-type Rows = [Option<(Act, [f32; 4])>; 7];
+type Rows = [Option<(Act, [f32; 4])>; 9];
 
 pub(super) struct Settings {
-    hover: [f32; 7],
-    /// Position des trois interrupteurs.
-    on: [f32; 3],
+    hover: [f32; 9],
+    /// Position des interrupteurs.
+    on: [f32; 4],
 }
 
 fn slot(a: Option<Act>) -> Option<usize> {
@@ -36,16 +38,18 @@ fn slot(a: Option<Act>) -> Option<usize> {
         Act::Check => 4,
         Act::Update => 5,
         Act::Notes => 6,
+        Act::Help => 7,
+        Act::CalcKey => 8,
         _ => return None,
     })
 }
 
 impl Settings {
     pub fn new(p: &Prefs) -> Self {
-        Self { hover: [0.0; 7], on: Self::switches(p) }
+        Self { hover: [0.0; 9], on: Self::switches(p) }
     }
-    fn switches(p: &Prefs) -> [f32; 3] {
-        [p.follow, p.animations, p.auto].map(|b| b as u8 as f32)
+    fn switches(p: &Prefs) -> [f32; 4] {
+        [p.follow, p.animations, p.auto, p.calc_key].map(|b| b as u8 as f32)
     }
     pub fn tick(&mut self, hover: Option<Act>, p: &Prefs, dt: f32) -> bool {
         let over = slot(hover);
@@ -67,12 +71,17 @@ impl Ui {
         rows[6] = Some((Act::Notes, [CARD_X, end + GAP, CARD_W, ROW]));
         (rows, end, end + GAP + ROW + 4.0)
     }
+    /// La version sans installation n'a pas la ligne de la touche Calculatrice.
+    fn updates_y(&self) -> f32 {
+        if self.can_update { UPD_Y } else { KEY_Y }
+    }
     fn update_rows(&self) -> (Rows, f32) {
         let row = |a, y| Some((a, [CARD_X, y, CARD_W, ROW]));
-        let mut rows = [row(Act::Themes, LOOK_Y), row(Act::Follow, LOOK_Y + ROW), row(Act::Animations, LOOK_Y + 2.0 * ROW), None, None, None, None];
+        let mut rows = [row(Act::Themes, LOOK_Y), row(Act::Follow, LOOK_Y + ROW), row(Act::Animations, LOOK_Y + 2.0 * ROW), None, None, None, None, row(Act::Help, HELP_Y), None];
         if !self.can_update {
-            return (rows, UPD_Y + 90.0);
+            return (rows, self.updates_y() + 90.0);
         }
+        rows[8] = row(Act::CalcKey, KEY_Y);
         rows[3] = row(Act::Auto, UPD_Y);
         rows[4] = Some((Act::Check, [CARD_X + IN, CHECK_Y, CARD_W - 2.0 * IN, CHECK_H]));
         let Some(n) = &self.news else { return (rows, NEWS_Y) };
@@ -106,7 +115,11 @@ impl Ui {
         let (a, d) = self.arrive(0);
         c.opacity = a;
         let y = y0 + d;
-        c.text("Apparence", CARD_X + 8.0, y + 14.0, 12.5, Medium, p.dim, 1.0);
+        c.rrect(CARD_X, y + HELP_Y, CARD_W, ROW, 14.0, card, 1.0);
+        self.row_glow(c, p, y + HELP_Y, s.hover[7]);
+        Self::two_lines(c, p, x, y + HELP_Y, "Comment utiliser Calco", "Tout est expliqué ici");
+        Self::chevron(c, p, right, y + HELP_Y + ROW / 2.0);
+        c.text("Apparence", CARD_X + 8.0, y + LOOK_Y - 10.0, 12.5, Medium, p.dim, 1.0);
         c.rrect(CARD_X, y + LOOK_Y, CARD_W, 3.0 * ROW, 14.0, card, 1.0);
         for i in 0..3 {
             self.row_glow(c, p, y + LOOK_Y + i as f32 * ROW, s.hover[i]);
@@ -126,22 +139,35 @@ impl Ui {
         Self::two_lines(c, p, x, base(2), "Animations", why);
         Self::draw_switch(c, p, right, base(2) + ROW / 2.0, s.on[1]);
 
+        // Clavier
+        if self.can_update {
+            let (a, d) = self.arrive(2);
+            c.opacity = a;
+            let y = y0 + d;
+            c.text("Clavier", CARD_X + 8.0, y + KEY_Y - 10.0, 12.5, Medium, p.dim, 1.0);
+            c.rrect(CARD_X, y + KEY_Y, CARD_W, ROW, 14.0, card, 1.0);
+            self.row_glow(c, p, y + KEY_Y, s.hover[8]);
+            Self::two_lines(c, p, x, y + KEY_Y, "Touche Calculatrice", "Ouvre Calco, pas celle de Windows");
+            Self::draw_switch(c, p, right, y + KEY_Y + ROW / 2.0, s.on[3]);
+        }
+
         // Mises à jour
+        let upd = self.updates_y();
         let (a, d) = self.arrive(3);
         c.opacity = a;
         let y = y0 + d;
-        c.text("Mises à jour", CARD_X + 8.0, y + UPD_Y - 10.0, 12.5, Medium, p.dim, 1.0);
-        c.rrect(CARD_X, y + UPD_Y, CARD_W, end - UPD_Y, 14.0, card, 1.0);
+        c.text("Mises à jour", CARD_X + 8.0, y + upd - 10.0, 12.5, Medium, p.dim, 1.0);
+        c.rrect(CARD_X, y + upd, CARD_W, end - upd, 14.0, card, 1.0);
         let hy = y + end + GAP;
         c.rrect(CARD_X, hy, CARD_W, ROW, 14.0, card, 1.0);
         self.row_glow(c, p, hy, s.hover[6]);
         c.text("Historique des mises à jour", x, hy + 29.0, 14.5, Regular, p.text, 1.0);
         Self::chevron(c, p, right, hy + ROW / 2.0);
         if !self.can_update {
-            c.text("Version installée", x, y + UPD_Y + 28.0, 13.5, Regular, p.dim, 1.0);
-            c.text_right(version::CURRENT, right, y + UPD_Y + 28.0, 13.5, Medium, p.text, 1.0);
-            c.text("Cette version ne s'installe pas et ne se met", x, y + UPD_Y + 56.0, 12.5, Regular, p.dim, 1.0);
-            c.text("pas à jour seule. La suite est sur GitHub.", x, y + UPD_Y + 74.0, 12.5, Regular, p.dim, 1.0);
+            c.text("Version installée", x, y + upd + 28.0, 13.5, Regular, p.dim, 1.0);
+            c.text_right(version::CURRENT, right, y + upd + 28.0, 13.5, Medium, p.text, 1.0);
+            c.text("Cette version ne s'installe pas et ne se met", x, y + upd + 56.0, 12.5, Regular, p.dim, 1.0);
+            c.text("pas à jour seule. La suite est sur GitHub.", x, y + upd + 74.0, 12.5, Regular, p.dim, 1.0);
             return;
         }
         self.row_glow(c, p, y + UPD_Y, s.hover[3]);

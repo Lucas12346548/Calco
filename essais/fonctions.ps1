@@ -71,7 +71,7 @@ Write-Host 'Notes de version : première installation, trois mises à jour, rela
 $touche = @{}
 $noms = @('C', '(', '%', '/'), @('7', '8', '9', '*'), @('4', '5', '6', '-'), @('1', '2', '3', '+'), @('s', '0', ',', '=')
 foreach ($l in 0..4) { foreach ($k in 0..3) { $touche[$noms[$l][$k]] = @((50 + 80 * $k), (280 + 64 * $l)) } }
-$k = 0; foreach ($f in 'r', 'q', '^', 'p', '<') { $touche[$f] = @([int](45 + 62.4 * $k), 225); $k++ }
+$k = 0; foreach ($f in 'f', 'r', 'q', '^', 'p', '<') { $touche[$f] = @((40 + 52 * $k), 225); $k++ }
 $calculs = @(
     @('789+456=', '1245'), @('123*3=', '369'), @('8/4=', '2'), @('9-5=', '4'), @('(2+3(*4=', '20'), @('200+10%=', '220')
     @('r16=', '4'), @('5q=', '25'), @('2^10=', '1024'), @('p=', '3,141592653589793'), @('12<=', '1'), @('5s=', '-5')
@@ -82,7 +82,7 @@ foreach ($c in $calculs) {
     foreach ($t in $c[0].ToCharArray()) { $xy = $touche["$t"]; Clic $xy[0] $xy[1] }
     Set-Clipboard 'rien'; Clic 170 120; Voir $c[1] "à la souris, $($c[0])"
 }
-Write-Host "Souris : les 25 touches et $($calculs.Count) calculs, bon."
+Write-Host "Souris : les touches et $($calculs.Count) calculs, bon."
 
 # Tout au clavier, avec Suppr, F9, retour arrière, copier et coller.
 $copier = "$([char]3)"; $coller = "$([char]22)"
@@ -95,6 +95,76 @@ foreach ($c in @(@('1.234,56 €', '1234,56'), @('100 EUR', '100'), @('1,5E21', 
 }
 [Mes]::Key($h, 0x2E); Touches '5/0'; Set-Clipboard 'gardé'; Touches $copier; Voir 'gardé' 'copie d un calcul impossible'
 Write-Host 'Clavier, copier et coller : bon.'
+
+# Corriger au milieu du calcul, avec les flèches puis à la souris.
+function Fleche($k, $n = 1) { for ($i = 0; $i -lt $n; $i++) { [Mes]::Key($h, $k); Start-Sleep -Milliseconds 30 } }
+$gauche = 0x25; $debut = 0x24; $bout = 0x23; $suppr = 0x2E; $annuler = "$([char]26)"; $refaire = "$([char]25)"
+Fleche $suppr; Touches '12+34'; Fleche $gauche 2; Touches "5$copier"; Voir '546' 'flèches, 12+534'
+Fleche $debut; Touches "9$copier"; Voir '1446' 'touche Début, 912+534'
+Fleche $suppr; Touches $copier; Voir '626' 'Suppr au milieu, 92+534'
+Fleche $bout; Touches "0`r"; Fleche $gauche; Photo $h "$Captures/corriger.png"; Touches "$([char]8)1$copier"; Voir '5433' 'flèche après égal, 92+5341'
+Fleche $suppr 1; Fleche $bout; Fleche $suppr; Touches '7+8'; Start-Sleep -Milliseconds 500; Clic 290 130; Touches "1$copier"; Voir '25' 'clic dans le calcul, 7+18'
+# Revenir en arrière.
+Fleche $bout; Fleche $suppr; Touches "6*7`r"; Fleche $suppr; Touches "$annuler$copier"; Voir '42' 'Ctrl Z après C'
+Touches "$annuler$annuler$copier"; Voir '6' 'deux Ctrl Z, 6*'; Touches "$refaire$copier"; Voir '42' 'Ctrl Y'
+Fleche $suppr; Start-Sleep -Milliseconds 500; Photo $h "$Captures/annuler.png"; Clic 284 178; Touches $copier; Voir '42' 'bouton Annuler'
+Write-Host 'Corriger au milieu et revenir en arrière : bon.'
+
+# Fonctions scientifiques, à la souris.
+Clic 40 225; Start-Sleep -Milliseconds 700; [void][Mes]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 300; Photo $h "$Captures/fonctions.png"
+if ((Valeur 'Fonctions') -ne 1) { throw 'les fonctions ne s ouvrent pas' }
+$sci = @{}
+foreach ($l in 0..4) { foreach ($k in 0..3) { $sci[$noms[$l][$k]] = @((50 + 80 * $k), [int](327 + 53.3 * $l)) } }
+$n = 0; foreach ($f in 'sin', 'cos', 'tan', 'ln', 'log', 'n!', 'asin', 'acos', 'atan', 'e', '1/x', 'deg') { $sci[$f] = @((40 + 52 * ($n % 6)), (250 + 32 * [math]::Floor($n / 6))); $n++ }
+function Sci($liste, $attendu) { Clic $sci['C'][0] $sci['C'][1]; foreach ($t in $liste.Split(' ')) { Clic $sci[$t][0] $sci[$t][1] }; Touches $copier; Voir $attendu "fonctions, $liste" }
+foreach ($c in @(@('sin 3 0', '0,5'), @('cos 6 0', '0,5'), @('tan 4 5', '1'), @('log 1 0 0 0', '3'), @('ln e', '1'), @('5 n!', '120'), @('4 1/x', '0,25'), @('asin 1', '90'), @('acos 0', '90'), @('atan 1', '45'))) { Sci $c[0] $c[1] }
+Clic $sci['deg'][0] $sci['deg'][1]; Sci 'acos 0' '1,5707963267949'
+Quitter; Lancer
+if ((Valeur 'Radians') -ne 1 -or (Valeur 'Fonctions') -ne 1) { throw 'fonctions ou radians non gardés' }
+Sci 'asin 1' '1,5707963267949'
+Clic $sci['deg'][0] $sci['deg'][1]; Touches 'f'; Start-Sleep -Milliseconds 500
+if ((Valeur 'Fonctions') -ne 0 -or (Valeur 'Radians') -ne 0) { throw 'touche F' }
+Write-Host 'Fonctions scientifiques : bonnes.'
+
+# Convertir : poids, puis argent avec les vrais taux de la Banque centrale européenne.
+Fleche $suppr; Touches 'c10'; Start-Sleep -Milliseconds 500
+Clic 60 61; Start-Sleep -Milliseconds 600; Photo $h "$Captures/types.png"; Clic 90 332; Start-Sleep -Milliseconds 500; Touches $copier; Voir '22,0462262' '10 kg en livres'
+Clic 308 61; Touches $copier; Voir '4,5359237' '10 livres en kg'
+Clic 60 108; Start-Sleep -Milliseconds 600; Photo $h "$Captures/unites.png"; Clic 90 274; Start-Sleep -Milliseconds 500; Touches $copier; Voir '0,00001' '10 mg en kg'
+Remove-ItemProperty $cle -Name Taux, TauxLe -ErrorAction SilentlyContinue
+Clic 60 61; Start-Sleep -Milliseconds 600; Clic 90 274
+$fin = (Get-Date).AddSeconds(30); while (-not (Valeur 'Taux') -and (Get-Date) -lt $fin) { Start-Sleep -Milliseconds 200 }
+if (-not (Valeur 'Taux')) {
+    Write-Host '::warning::La Banque centrale européenne ne répond pas. Essai avec des taux écrits à la main.'
+    New-ItemProperty -Force $cle -Name Taux -PropertyType String -Value '2026-12-28 USD=1.0677 GBP=0.83538' | Out-Null
+    Regler 'TauxLe' ([DateTimeOffset]::Now.ToUnixTimeSeconds()); Quitter; Lancer; Touches 'c'
+}
+Write-Host "Taux : $((Valeur 'Taux').Substring(0, 40))"
+$usd = [decimal]::Parse(([regex]'USD=([\d.]+)').Match((Valeur 'Taux')).Groups[1].Value, [cultureinfo]::InvariantCulture)
+$euros = [math]::Round(250 * $usd, 2, 'AwayFromZero').ToString('0.##', [cultureinfo]::InvariantCulture).Replace('.', ',')
+Touches $echap; Touches "250$copier"; Voir $euros '250 euros en dollars'; Start-Sleep -Milliseconds 1700; Photo $h "$Captures/argent.png"
+Quitter; Lancer; Touches 'c'; Touches "250$copier"; Voir $euros '250 euros en dollars, après un redémarrage'
+Touches "$echap$echap"; Touches "2+2$copier"; Voir '4' 'retour à la calculatrice'
+Write-Host "Convertisseur : bon, 250 euros valent $euros dollars."
+
+# Aide et nom des boutons.
+Fleche $suppr; [Mes]::Move($h, 156, 23); Start-Sleep -Milliseconds 1200; Photo $h "$Captures/nom.png"
+[Mes]::Key($h, 0x70); Start-Sleep -Milliseconds 700; Photo $h "$Captures/aide.png"; Touches $echap; Start-Sleep -Milliseconds 400
+
+# Touche Calculatrice du clavier.
+$app = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\AppKey\18'
+Clic 123 23; Start-Sleep -Milliseconds 700; Clic 290 384; Start-Sleep -Milliseconds 400
+if ((Get-ItemProperty $app -ErrorAction SilentlyContinue).ShellExecute -ne "`"$exe`" /TOUCHE") { throw 'la touche Calculatrice n est pas réglée' }
+if ([Mes]::GetShellWindow() -eq [IntPtr]::Zero) { Start-Process explorer; Start-Sleep 8 }
+Quitter; [Mes]::Tap(0xB7)
+$fin = (Get-Date).AddSeconds(12); while ((Fenetre 'CalcoWindow') -eq [IntPtr]::Zero -and (Get-Date) -lt $fin) { Start-Sleep -Milliseconds 100 }
+if ((Fenetre 'CalcoWindow') -eq [IntPtr]::Zero) { Get-Process | Sort-Object StartTime -Descending -ErrorAction SilentlyContinue | Select-Object -First 6 Name | Out-String | Write-Host; throw 'la touche Calculatrice n ouvre pas Calco' }
+Start-Sleep 1; $h = Fenetre 'CalcoWindow'; $p = Get-Process Calco; $null = $p.Handle
+[void][Mes]::ShowWindow($h, 6); Start-Sleep -Milliseconds 500; [Mes]::Tap(0xB7); Attendre 'retour de la fenêtre' 10 { -not [Mes]::IsIconic($h) }
+Start-Sleep 1; if (@(Get-Process Calco).Count -ne 1) { throw 'la touche ouvre un deuxième Calco' }
+Clic 123 23; Start-Sleep -Milliseconds 700; Clic 290 384; Start-Sleep -Milliseconds 400; Touches $echap
+if (Test-Path $app) { throw 'la touche Calculatrice n est pas rendue à Windows' }
+Write-Host 'Touche Calculatrice : ouvre Calco, le ramène devant, puis revient à Windows.'
 
 # Historique : reprendre un résultat, puis tout effacer.
 [Mes]::Key($h, 0x2E); Touches "6*7`r"; [Mes]::Key($h, 0x2E); Touches "1+1`r"; [Mes]::Key($h, 0x2E); Touches '100+h'
@@ -117,13 +187,14 @@ Write-Host 'Les 18 thèmes : bons.'
 
 # Paramètres : chaque interrupteur est gardé, l'historique des versions s'ouvre et revient.
 Clic 135 23; Start-Sleep -Milliseconds 500; Photo $h "$Captures/parametres.png"
-foreach ($r in @(@('SuivreWindows', 190), @('Animations', 238), @('Auto', 326))) {
+foreach ($r in @(@('SuivreWindows', 252), @('Animations', 300), @('Auto', 327))) {
+    if ($r[0] -eq 'Auto') { [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 800 }
     $avant = Valeur $r[0]; Clic 290 $r[1]; $apres = Valeur $r[0]; Clic 290 $r[1]
     if ($apres -eq $avant -or (Valeur $r[0]) -ne $avant) { throw "interrupteur $($r[0]) : $avant, $apres" }
 }
-Clic 170 543; Start-Sleep -Milliseconds 600; [void][Mes]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 300; Photo $h "$Captures/versions.png"
+Clic 170 544; Start-Sleep -Milliseconds 600; [void][Mes]::SetCursorPos(5, 5); Start-Sleep -Milliseconds 300; Photo $h "$Captures/versions.png"
 [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 700; Photo $h "$Captures/versions-fin.png"
-Clic 27 70; Start-Sleep -Milliseconds 500; $avant = Valeur 'Auto'; Clic 290 326
+Clic 27 70; Start-Sleep -Milliseconds 500; [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 800; $avant = Valeur 'Auto'; Clic 290 327
 if ((Valeur 'Auto') -eq $avant) { throw 'la flèche de l historique des versions ne revient pas aux paramètres' }
 Regler 'Auto' 0; Touches $echap
 Quitter; Lancer
@@ -142,11 +213,11 @@ $actions = [Mes]::Monkey($h, 120, 7)
 Start-Sleep 3
 if ($p.HasExited) { throw 'Calco s est arrêté pendant les actions au hasard' }
 $p.Refresh(); if (-not $p.Responding) { throw 'Calco ne répond plus' }
-Touches "$echap$echap$echap"; Start-Sleep -Milliseconds 800; [Mes]::Key($h, 0x2E)
+Touches "$echap$echap$echap$echap$echap$echap"; Start-Sleep -Milliseconds 800; [Mes]::Key($h, 0x2E)
 Touches "12*12`r$copier"; Voir '144' 'après les actions au hasard'
-Start-Sleep 3; $p.Refresh()
+Start-Sleep 3; $p.Refresh(); $ram = Ram $p.Id
 $cpu = $p.TotalProcessorTime; Start-Sleep 5; $p.Refresh(); $repos = ($p.TotalProcessorTime - $cpu).TotalMilliseconds
-Write-Host ("Stabilité : $actions actions en 120 s. Mémoire privée {0:n2} puis {1:n2} Mo, objets graphiques $g0 puis $([Mes]::Gdi($p.Handle)), poignées $h0 puis $($p.HandleCount), processeur au repos $repos ms." -f ($m0 / 1MB), ($p.PrivateMemorySize64 / 1MB))
+Write-Host ("Stabilité : $actions actions en 120 s. Mémoire privée {0:n2} puis {1:n2} Mo, objets graphiques $g0 puis $([Mes]::Gdi($p.Handle)), poignées $h0 puis $($p.HandleCount), processeur au repos $repos ms, RAM $ram Mo." -f ($m0 / 1MB), ($p.PrivateMemorySize64 / 1MB))
 if ($p.PrivateMemorySize64 - $m0 -gt 1MB -or [Mes]::Gdi($p.Handle) - $g0 -gt 5 -or $repos -gt 0) { throw 'fuite, ou Calco ne dort plus' }
 Quitter
 foreach ($i in 1..15) { Lancer; Quitter }

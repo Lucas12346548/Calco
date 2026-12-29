@@ -19,7 +19,7 @@ fn zones_et_robustesse() {
         let mut ui = Ui::new();
         ui.set_can_update(true);
         let mut seed = 7u64;
-        for i in 0..1500 {
+        for i in 0..3000 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             let (x, y) = ((seed >> 40) as f32 % W, (seed >> 20 & 0xffff) as f32 % H);
             match seed >> 58 {
@@ -46,6 +46,14 @@ fn zones_et_robustesse() {
                 12 => {
                     ui.pointer_leave();
                 }
+                15..=22 => {
+                    ui.act([
+                        Act::Science, Act::Convert, Act::Kinds, Act::Side(0), Act::Side(1), Act::Swap, Act::Left, Act::Right, Act::Begin, Act::End, Act::Delete, Act::Undo,
+                        Act::Redo, Act::Reopen, Act::Help, Act::Inverse, Act::Angle, Act::Ch('s'), Act::Ch('!'), Act::Left, Act::Kind((seed >> 9) as usize % 9), Act::Unit((seed >> 9) as usize % 3),
+                    ][(seed >> 5) as usize % 22]);
+                }
+                23 => ui.set_net([Net::Idle, Net::Loading, Net::Offline][(seed % 3) as usize]),
+                24 => ui.set_rates(crate::units::Rates::read("2026-12-28 USD=1.0677").unwrap()),
                 _ => {
                     ui.pointer_move(x, y);
                     if seed & 3 == 0 {
@@ -61,7 +69,7 @@ fn zones_et_robustesse() {
             if i % 3 == 0 {
                 ui.draw(&mut Canvas::new(&mut b, w, h, s, &fonts));
                 if let Some(p) = a.iter().zip(&b).position(|(x, y)| x != y) {
-                    panic!("étape {i}, échelle {s} : pixel {},{} différent", p as i32 % w, p as i32 / w);
+                    panic!("étape {i}, échelle {s} : pixel {},{} différent, op {}, sci {}, conv {} {}, panneau {} {}, survol {:?}, tip {}", p as i32 % w, p as i32 / w, seed >> 58, ui.sci, ui.conv.open, ui.conv.t, ui.panel_open, ui.panel, ui.hover, ui.tip);
                 }
             }
         }
@@ -143,23 +151,29 @@ fn parametres() {
     ui.act(Act::Settings);
     settle(&mut ui);
     assert!(ui.settings.is_some());
-    let at = |ui: &Ui, i: usize| {
-        let [x, y, w, h] = ui.placed(ui.settings_rows().0[i].unwrap().1);
+    let at = |ui: &mut Ui, i: usize| {
+        let r = ui.settings_rows().0[i].unwrap().1;
+        ui.scroll = (r[1] - 40.0).clamp(0.0, ui.max_scroll());
+        ui.scroll_to = ui.scroll;
+        let [x, y, w, h] = ui.placed(r);
         (x + w / 2.0, y + h / 2.0)
     };
-    let (x, y) = at(&ui, 2);
+    let (x, y) = at(&mut ui, 2);
     assert_eq!(click(&mut ui, x, y), Effect::Save);
     assert!(!ui.prefs().animations && !ui.motion());
-    let (x, y) = at(&ui, 3);
+    let (x, y) = at(&mut ui, 3);
     assert_eq!(click(&mut ui, x, y), Effect::Save);
     assert!(!ui.prefs().auto);
-    let (x, y) = at(&ui, 4);
+    let (x, y) = at(&mut ui, 8);
+    assert_eq!((click(&mut ui, x, y), ui.prefs().calc_key), (Effect::CalcKey(true), true));
+    assert_eq!((click(&mut ui, x, y), ui.prefs().calc_key), (Effect::CalcKey(false), false));
+    let (x, y) = at(&mut ui, 4);
     assert_eq!(click(&mut ui, x, y), Effect::Check);
     assert_eq!(click(&mut ui, x, y), Effect::None, "une seule recherche à la fois");
     ui.set_news("9.9.9", &["1. Un point."], &fonts);
     ui.scroll = ui.max_scroll();
     ui.scroll_to = ui.scroll;
-    let (x, y) = at(&ui, 5);
+    let (x, y) = at(&mut ui, 5);
     assert_eq!(click(&mut ui, x, y), Effect::Update);
     assert_eq!(ui.phase(), Phase::Downloading(0));
     // Thème ouvert depuis les paramètres : le retour y ramène, Échap aussi.
@@ -277,4 +291,254 @@ fn copie_impossible() {
     ui.act(Act::Clear);
     ui.paste("5+");
     assert_eq!((ui.copy(), ui.clipboard_text()), (Effect::Copy, Ok("5".into())));
+}
+
+fn press(ui: &mut Ui, keys: &str) {
+    for k in keys.chars() {
+        ui.act(match k {
+            '=' => Act::Equals,
+            'C' => Act::Clear,
+            '<' => Act::Back,
+            'L' => Act::Left,
+            'R' => Act::Right,
+            'Z' => Act::Undo,
+            'Y' => Act::Redo,
+            'D' => Act::Delete,
+            c => Act::Ch(c),
+        });
+    }
+}
+fn shown(ui: &Ui) -> String {
+    ui.main.replace(['\u{2009}', '\u{202f}'], "")
+}
+fn draw(ui: &mut Ui) {
+    settle(ui);
+    ui.draw(&mut Canvas::new(&mut vec![0; (W * H) as usize], W as i32, H as i32, 1.0, &Fonts::load()));
+}
+
+/// Corriger au milieu, au clavier et à la souris.
+#[test]
+fn corriger() {
+    for (k, r) in [("12+34LL5", "12+534"), ("12+34LL<×", "12×34"), ("12+34LLLLL9", "912+34"), ("12+34LD", "12+3"), ("12+3=L", "12+3"), ("12+3=L4=", "46")] {
+        let mut ui = Ui::new();
+        press(&mut ui, k);
+        assert_eq!(shown(&ui), r, "{k}");
+    }
+    // Chaque clic met le curseur à la place la plus proche, même dans un calcul plus large que l'écran.
+    for (science, convert) in [(false, false), (true, false), (false, true)] {
+        for calc in ["12+34", "1234567+7654321×123456789−98765,4321+11111111", "1234567890,12"] {
+            let mut ui = Ui::new();
+            ui.set_prefs(Prefs { science, ..Prefs::default() }, false);
+            if convert {
+                ui.act(Act::Convert);
+            }
+            press(&mut ui, calc);
+            draw(&mut ui);
+            let (x0, x1, ..) = ui.zone();
+            let y = if convert { 108.0 } else { 130.0 };
+            let mut last = 0;
+            for x in (x0 as i32..x1 as i32).step_by(7) {
+                let mut ui2 = Ui::new();
+                ui2.conv.open = convert;
+                press(&mut ui2, calc);
+                draw(&mut ui2);
+                let hit = ui2.hit(x as f32, y);
+                if (x as f32) < ui2.text_x.get() - 6.0 && !convert {
+                    assert_eq!(hit, Some(Act::Copy));
+                    continue;
+                }
+                assert_eq!(hit, Some(Act::Caret), "{calc} {x}");
+                click(&mut ui2, x as f32, y);
+                assert!(ui2.ed.cur >= last && ui2.caret_on(), "le curseur avance avec la souris");
+                last = ui2.ed.cur;
+                draw(&mut ui2);
+                press(&mut ui2, "<<<LLRR5");
+            }
+            assert!(last + 1 >= calc.chars().count());
+            // Le curseur reste visible d'un bout à l'autre.
+            for a in [Act::Begin, Act::End] {
+                ui.act(a);
+                for _ in 0..calc.chars().count() {
+                    let fonts = Fonts::load();
+                    let (.., big, min) = ui.zone();
+                    let size = (big * ((x1 - x0) / fonts.measure(&ui.main, big, Regular)).min(1.0)).max(min);
+                    let (shift, caret) = ui.caret_shift(&fonts, size);
+                    let x = x1 + shift - fonts.measure(&ui.main, size, Regular) + caret;
+                    assert!(x >= x0 - 1.0 && x <= x1 + 1.0, "{calc} : curseur à {x}");
+                    ui.act(if a == Act::Begin { Act::Right } else { Act::Left });
+                }
+            }
+        }
+    }
+}
+
+/// Ctrl + Z rend chaque étape, dans l'ordre, et Ctrl + Y les refait.
+#[test]
+fn annuler() {
+    let mut ui = Ui::new();
+    press(&mut ui, "12+3=×2=C");
+    assert_eq!(shown(&ui), "0");
+    let mut seen = Vec::new();
+    for _ in 0..12 {
+        press(&mut ui, "Z");
+        seen.push(shown(&ui));
+    }
+    assert_eq!(seen, ["30", "15×2", "15×", "15", "12+3", "12+", "12", "1", "0", "0", "0", "0"]);
+    for _ in 0..12 {
+        press(&mut ui, "Y");
+    }
+    assert_eq!(shown(&ui), "0");
+    press(&mut ui, "Z");
+    assert_eq!((shown(&ui).as_str(), ui.clipboard_text()), ("30", Ok("30".into())));
+    // Une nouvelle frappe oublie ce qui avait été annulé.
+    press(&mut ui, "ZZ7Y");
+    assert_eq!(shown(&ui), "15×7");
+    // Le bouton Annuler arrive après C, et part à la frappe suivante.
+    let at = (UNDO[0] + 10.0, UNDO[1] + 10.0);
+    assert_ne!(ui.hit(at.0, at.1), Some(Act::Undo));
+    press(&mut ui, "C");
+    draw(&mut ui);
+    click(&mut ui, at.0, at.1);
+    assert_eq!(shown(&ui), "15×7");
+    press(&mut ui, "C8");
+    assert_ne!(ui.hit(at.0, at.1), Some(Act::Undo));
+    // Coller s'annule d'un coup, et la mémoire reste bornée.
+    press(&mut ui, "C");
+    ui.paste("1+2+3+4");
+    press(&mut ui, "Z");
+    assert_eq!(shown(&ui), "0");
+    for _ in 0..500 {
+        press(&mut ui, "1<");
+    }
+    assert_eq!(ui.undo.len(), UNDO_MAX);
+    // Le petit calcul au dessus du résultat se rouvre d'un clic.
+    let mut ui = Ui::new();
+    press(&mut ui, "7×8=");
+    draw(&mut ui);
+    click(&mut ui, 300.0, 84.0);
+    assert_eq!((shown(&ui).as_str(), ui.ed.done), ("7×8", false));
+}
+
+#[test]
+fn convertir() {
+    let rates = crate::units::Rates::read("2026-12-28 USD=1.0677").unwrap();
+    let mut ui = Ui::new();
+    press(&mut ui, "10");
+    assert_eq!(ui.act(Act::Convert), Effect::Save);
+    draw(&mut ui);
+    // Longueur, de kilomètre en mile, tant que rien n'est choisi.
+    assert_eq!(ui.clipboard_text(), Ok("6,21371192".into()));
+    let pick = |ui: &mut Ui, chip: (f32, f32), i: usize| {
+        click(ui, chip.0, chip.1);
+        settle(ui);
+        let r = Ui::pick(i);
+        ui.scroll = (r[1] - 40.0).clamp(0.0, ui.max_scroll());
+        ui.scroll_to = ui.scroll;
+        let [x, y, w, h] = ui.placed(r);
+        let e = click(ui, x + w / 2.0, y + h / 2.0);
+        settle(ui);
+        assert!(!ui.panel_open);
+        e
+    };
+    let (kinds, from, to, swap, result) = ((60.0, 60.0), (60.0, 108.0), (60.0, 166.0), (308.0, 60.0), (250.0, 166.0));
+    // Chaque type et chaque unité se choisit à la souris.
+    for (k, kind) in crate::units::KINDS.iter().enumerate() {
+        assert_eq!(pick(&mut ui, kinds, k), if k == crate::units::MONEY { Effect::Rates } else { Effect::Save }, "{}", kind.name);
+        assert_eq!(ui.conv.kind, k);
+        for i in 0..kind.units.len() {
+            pick(&mut ui, from, i);
+            assert_eq!(ui.conv.unit[0], i);
+            assert_ne!(ui.conv.unit[0], ui.conv.unit[1]);
+            pick(&mut ui, to, i);
+            assert_eq!(ui.conv.unit[1], i);
+            assert_ne!(ui.conv.unit[0], ui.conv.unit[1]);
+        }
+        draw(&mut ui);
+    }
+    // L'argent attend ses taux, puis se copie d'un clic.
+    pick(&mut ui, kinds, 0);
+    pick(&mut ui, from, 0);
+    pick(&mut ui, to, 1);
+    assert_eq!(click(&mut ui, result.0, result.1), Effect::None);
+    ui.set_rates(rates);
+    assert_eq!((click(&mut ui, result.0, result.1), ui.clipboard_text()), (Effect::Copy, Ok("10,68".into())));
+    click(&mut ui, swap.0, swap.1);
+    assert_eq!(ui.clipboard_text(), Ok("9,37".into()));
+    press(&mut ui, "C2×50");
+    assert_eq!(ui.clipboard_text(), Ok("93,66".into()));
+    press(&mut ui, "=");
+    assert_eq!((ui.clipboard_text(), ui.history.len()), (Ok("93,66".into()), 1));
+    // Le choix est gardé, et un réglage abîmé est ignoré.
+    let kept = ui.prefs();
+    let mut again = Ui::new();
+    again.set_prefs(kept, false);
+    assert_eq!((again.conv.kind, again.conv.unit), (0, [1, 0]));
+    for bad in [u32::MAX, 0x09_00_00, 0x03_03_00, 0x03_00_09] {
+        again.set_prefs(Prefs { convert: bad, ..Prefs::default() }, false);
+        assert_eq!((again.conv.kind, again.conv.unit), (0, [1, 0]), "{bad:x}");
+    }
+    // Échap efface, puis revient à la calculatrice.
+    ui.escape();
+    assert!(ui.conv.open);
+    ui.escape();
+    assert!(!ui.conv.open);
+}
+
+/// Les fonctions scientifiques : cachées, elles ne répondent pas. Montrées, chaque touche répond à sa place.
+#[test]
+fn scientifique() {
+    let mut ui = Ui::new();
+    settle(&mut ui);
+    let all: Vec<Act> = ui.keys.iter().filter(|k| k.sci).map(|k| k.act).collect();
+    let found = |ui: &Ui| all.iter().filter(|a| (200..570).any(|y| (0..34).any(|x| ui.hit(x as f32 * 10.0, y as f32) == Some(**a)))).count();
+    assert_eq!((all.len(), found(&ui)), (12, 0));
+    assert_eq!(click(&mut ui, 40.0, 225.0), Effect::Save);
+    settle(&mut ui);
+    assert_eq!(found(&ui), 12);
+    for (i, a) in ui.keys.iter().enumerate() {
+        assert!(a.r[0] >= 0.0 && a.r[0] + a.r[2] <= W && a.r[1] + a.r[3] <= H - 12.0);
+        for b in &ui.keys[i + 1..] {
+            assert!(!overlap(grow(a.r, -0.5), grow(b.r, -0.5)), "{:?} et {:?} se touchent", a.act, b.act);
+        }
+    }
+    let k = |ui: &Ui, a: Act| ui.keys.iter().find(|k| k.act == a).map(|k| (k.r[0] + k.r[2] / 2.0, k.r[1] + k.r[3] / 2.0)).unwrap();
+    for (keys, r) in [("s30", "0,5"), ("g1000", "3"), ("5!", "120"), ("t45", "1"), ("i1", "90"), ("ne", "1")] {
+        for c in "C".chars().chain(keys.chars()) {
+            let (x, y) = k(&ui, if c == 'C' { Act::Clear } else { Act::Ch(c) });
+            click(&mut ui, x, y);
+        }
+        assert_eq!(ui.clipboard_text(), Ok(r.into()), "{keys}");
+    }
+    let (x, y) = k(&ui, Act::Angle);
+    assert_eq!((click(&mut ui, x, y), ui.prefs().rad), (Effect::Save, true));
+    press(&mut ui, "Ccπ");
+    assert_eq!(ui.clipboard_text(), Ok("−1".into()));
+    press(&mut ui, "C4");
+    let (x, y) = k(&ui, Act::Inverse);
+    click(&mut ui, x, y);
+    assert_eq!(ui.clipboard_text(), Ok("0,25".into()));
+    let kept = ui.prefs();
+    let mut again = Ui::new();
+    again.set_prefs(kept, false);
+    assert!(again.ed.rad && found(&again) == 12);
+}
+
+/// L'aide s'ouvre depuis les paramètres et y revient, ou s'ouvre seule avec F1.
+#[test]
+fn aide() {
+    let mut ui = Ui::new();
+    ui.act(Act::Settings);
+    settle(&mut ui);
+    let [x, y, w, h] = ui.placed(ui.settings_rows().0[7].unwrap().1);
+    click(&mut ui, x + w / 2.0, y + h / 2.0);
+    settle(&mut ui);
+    assert!(ui.kind == Panel::Help && ui.sheet.is_some() && ui.max_scroll() > 300.0);
+    ui.escape();
+    assert!(ui.kind == Panel::Settings && ui.panel_open);
+    ui.escape();
+    ui.act(Act::Help);
+    settle(&mut ui);
+    ui.escape();
+    settle(&mut ui);
+    assert!(!ui.panel_open && ui.sheet.is_none());
 }

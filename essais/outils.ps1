@@ -33,15 +33,20 @@ public static class Mes {
   public static int Gdi(IntPtr p) { return GetGuiResources(p, 0) + GetGuiResources(p, 1); }
   // Clics, touches et molette au hasard, partout sauf sur Réduire et Fermer.
   public static int Monkey(IntPtr h, int seconds, int seed) {
-    var a = new Random(seed); var s = Stopwatch.StartNew(); int n = 0; string k = "0123456789+-*/^(),%prhts=\r\b\x1b";
+    var a = new Random(seed); var s = Stopwatch.StartNew(); int n = 0; string k = "0123456789+-*/^(),%!prhtscf=\r\b\x1b\x1a\x19";
     while (s.Elapsed.TotalSeconds < seconds) {
       int q = a.Next(10);
       if (q < 4) { int y = a.Next(8, 572), x = a.Next(8, y < 46 ? 150 : 332); Move(h, x, y); mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(a.Next(12)); mouse_event(4,0,0,0,UIntPtr.Zero); }
       else if (q < 8) PostMessage(h, 0x102, (IntPtr)k[a.Next(k.Length)], IntPtr.Zero);
       else if (q < 9) PostMessage(h, 0x20A, (IntPtr)((a.Next(-3, 4) * 120) << 16), IntPtr.Zero);
-      else PostMessage(h, 0x100, (IntPtr)new[] { 0x21, 0x22, 0x23, 0x24, 0x26, 0x28, 0x2E, 0x78 }[a.Next(8)], IntPtr.Zero);
+      else PostMessage(h, 0x100, (IntPtr)new[] { 0x21, 0x22, 0x23, 0x24, 0x26, 0x28, 0x2E, 0x78, 0x25, 0x27, 0x25, 0x70 }[a.Next(12)], IntPtr.Zero);
       Thread.Sleep(a.Next(25)); n++; }
     return n; }
+  [DllImport("user32.dll")] static extern void keybd_event(byte v, byte s, uint f, UIntPtr e);
+  // Vraie touche du clavier, vue par tout Windows.
+  public static void Tap(byte v) { keybd_event(v, 0, 1, UIntPtr.Zero); Thread.Sleep(40); keybd_event(v, 0, 3, UIntPtr.Zero); }
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern IntPtr GetShellWindow();
   public static string Title(IntPtr h) { var s = new StringBuilder(200); GetWindowText(h, s, 200); return s.ToString(); }
   // Temps en millisecondes avant que la fenêtre soit visible.
   public static double Wait(string c, Stopwatch s, int max) { while (s.ElapsedMilliseconds < max) { var h = FindWindow(c, null); if (h != IntPtr.Zero && IsWindowVisible(h)) return s.Elapsed.TotalMilliseconds; Thread.SpinWait(2000); } return -1; }
@@ -69,6 +74,8 @@ function Attendre($quoi, $secondes, $test) {
         Start-Sleep -Milliseconds 100
     }
 }
+# Mémoire privée d'un programme : le chiffre du Gestionnaire des tâches, en Mo.
+function Ram($id) { [math]::Round((Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "IDProcess=$id").WorkingSetPrivate / 1MB, 2) }
 function Fenetre($classe) { [Mes]::FindWindow($classe, [NullString]::Value) }
 function Photo($h, $fichier) {
     $r = New-Object Mes+R; [void][Mes]::GetWindowRect($h, [ref]$r)

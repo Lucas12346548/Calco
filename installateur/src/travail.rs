@@ -1,4 +1,5 @@
 //! Installation et désinstallation. Rien n'est remplacé avant que tout soit écrit et vérifié.
+use calco_core::touche;
 use pose::paquet::Pack;
 use std::ffi::{OsString, c_void};
 use std::fs::{self, File, OpenOptions};
@@ -168,6 +169,10 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
         let _ = fs::remove_file(job.folder.join(n));
     }
     if let Some((old, _)) = before.filter(|_| moved) {
+        // La touche Calculatrice suit Calco dans son nouveau dossier.
+        if touche::is_on(&old.join(CALCO)) {
+            touche::set(&job.folder.join(CALCO), true);
+        }
         remove_files(&old);
     }
     (job.step)(1.0, "Terminé");
@@ -444,6 +449,7 @@ pub fn uninstall(folder: &Path, erase: bool, step: &dyn Fn(f32, &'static str)) -
         remove_downloads(&d.join("Calco"));
     }
     step(0.8, "Registre");
+    touche::set(&folder.join(CALCO), false);
     delete_key(UNINSTALL);
     delete_key(OLD_KEY);
     if erase {
