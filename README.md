@@ -217,7 +217,7 @@ Calco est récent et pas signé. Un antivirus, Windows Defender compris, peut do
 
 ## Vie privée
 
-1. Tes calculs restent sur ton PC. Ils sont écrits sur le disque seulement pendant une mise à jour, le temps de rouvrir Calco, puis effacés. Calco garde tes réglages et la date de sa dernière recherche de mise à jour.
+1. Tes calculs restent sur ton PC. Les 50 derniers sont écrits dans le fichier `%LOCALAPPDATA%\Calco\historique.txt`. Effacer l'historique supprime ce fichier. Avec "Garder l'historique" coupé, il existe seulement le temps d'une mise à jour. Calco garde aussi tes réglages, la place de sa fenêtre et la date de sa dernière recherche de mise à jour.
 2. Calco n'envoie aucune statistique.
 3. Calco contacte GitHub, pour les mises à jour, et la Banque centrale européenne, seulement quand tu ouvres la conversion d'argent. Ton montant reste sur ton PC. La version sans installation ne contacte personne et n'a pas les taux de change.
 

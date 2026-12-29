@@ -220,13 +220,13 @@ if ($r[0] -lt $z.Left -or $r[1] -lt $z.Top -or $r[0] + 340 -gt $z.Right -or $r[1
 function Taille { [int](Cadre $h).Split(' ')[2] }
 function Proportions($quoi) { $r = (Cadre $h).Split(' ') | ForEach-Object { [int]$_ }; if ([math]::Abs($r[3] - $r[2] * 580 / 340) -gt 1.5) { throw "$quoi : $r" }; if ([math]::Abs((Valeur 'Taille') - $r[2] / 3.4) -gt 1) { throw "$quoi : taille gardée $(Valeur 'Taille') pour $r" } }
 Regler 'X' 60; Regler 'Y' 20; $p.Kill(); [void]$p.WaitForExit(5000); Lancer
-[Mes]::Drag($h, 337, 577, 60, 60); $w = Taille; if ($w -lt 370) { throw "tirer le coin : $(Cadre $h)" }; Proportions 'coin'; Photo $h "$Captures/taille-grande.png"
+[Mes]::Drag($h, 332, 572, 60, 60); $w = Taille; if ($w -lt 370) { throw "tirer le coin : $(Cadre $h)" }; Proportions 'coin'; Photo $h "$Captures/taille-grande.png"
 [Mes]::Drag($h, 1, 300, 50, 0); if ((Taille) -ge $w) { throw 'tirer la gauche' }; Proportions 'bord gauche'
 $w = Taille; $r = (Cadre $h).Split(' ') | ForEach-Object { [int]$_ }; [Mes]::Drag($h, 150, $r[3] - 2, 0, 40); if ((Taille) -le $w) { throw 'tirer le bas' }; Proportions 'bord bas'
 $a = Cadre $h; Quitter; Lancer; if ((Cadre $h) -ne $a) { throw "taille : $(Cadre $h) au lieu de $a" }
 # Une touche répond à sa nouvelle place.
 $k = [Mes]::Zoom($h); [Mes]::Key($h, $suppr); Touches '9'; Clic ($touche['7'][0] * $k) ($touche['7'][1] * $k); Touches $copier; Voir '97' 'touche 7 dans une fenêtre agrandie'
-[Mes]::Drag($h, (Taille) - 3, 580 * $k - 3, -400, -400); if ((Taille) -ne 238) { throw "plus petite taille : $(Cadre $h)" }; Proportions 'petite'; Start-Sleep -Milliseconds 400; Photo $h "$Captures/taille-petite.png"
+[Mes]::Drag($h, (Taille) - 8, 580 * $k - 8, -400, -400); if ((Taille) -ne 238) { throw "plus petite taille : $(Cadre $h)" }; Proportions 'petite'; Start-Sleep -Milliseconds 400; Photo $h "$Captures/taille-petite.png"
 [Mes]::Ctrl(0x30); if ((Taille) -ne 340) { throw "Ctrl 0 : $(Cadre $h)" }
 Touches $copier; Voir '97' 'Ctrl 0 n écrit rien'
 [void][Mes]::PostMessage($h, 0x20A, [IntPtr]((120 -shl 16) + 8), [IntPtr]::Zero); Start-Sleep -Milliseconds 300; if ((Taille) -ne 374) { throw "Ctrl et molette : $(Cadre $h)" }

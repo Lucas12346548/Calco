@@ -450,10 +450,11 @@ mod win {
         let s = with(|a| a.scale)?;
         let near = |d: i32, m: f32| d >= 0 && (d as f32) < (m * s).max(m);
         let (l, t, rr, b) = (x - r.left, y - r.top, r.right - 1 - x, r.bottom - 1 - y);
+        // Les coins sont arrondis : leur pointe est vide et ne reçoit pas la souris. En haut, les boutons gardent leur place.
         let corner = |a: i32, b: i32| near(a, 14.0) && near(b, 14.0) && (near(a, 6.0) || near(b, 6.0));
         Some(match () {
-            _ if corner(l, b) => HTBOTTOMLEFT,
-            _ if corner(rr, b) => HTBOTTOMRIGHT,
+            _ if near(l, 14.0) && near(b, 14.0) => HTBOTTOMLEFT,
+            _ if near(rr, 14.0) && near(b, 14.0) => HTBOTTOMRIGHT,
             _ if corner(l, t) => HTTOPLEFT,
             _ if corner(rr, t) => HTTOPRIGHT,
             _ if near(l, 5.0) => HTLEFT,
