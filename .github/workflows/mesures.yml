@@ -1,41 +1,10 @@
-# Essaie tout et mesure le processeur et la mémoire sur les branches de travail. Ne publie rien.
 name: Mesures
-on:
-  push:
-    branches: ['essai/**']
-permissions:
-  contents: read
+on: { push: { branches: ['essai/**'] } }
 jobs:
   essais:
     runs-on: windows-latest
-    timeout-minutes: 48
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = 'Stop'
-          ./compiler.ps1
-          cargo build --release --locked --features e2e --bin calco-maj --target-dir target-essai
-          New-Item -ItemType Directory essai | Out-Null
-          Copy-Item target-essai/release/calco-maj.exe essai/Calco-maj.exe
-          Get-Content dist/calco-update.txt
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 8
-        run: ./essais/windows.ps1
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 18
-        run: ./essais/fonctions.ps1
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 9
-        run: ./essais/installateur.ps1
-      - name: Captures, en texte dans le journal
-        shell: pwsh
-        if: always()
-        run: |
-          foreach ($f in Get-ChildItem captures/*.png, maj-trouvee.png -ErrorAction SilentlyContinue) {
-            $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = 0
-            for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $($f.Name) $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ }
-          }
+        run: ./essais/bandes.ps1
