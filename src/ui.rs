@@ -1554,7 +1554,7 @@ impl Ui {
 
     /// Place du nom d'un bouton.
     fn tip_zone(&self, a: Act) -> Option<[f32; 4]> {
-        tip_text(a)?;
+        tip_text(a).filter(|_| !self.panel_open)?;
         let k = self.keys.iter().find(|k| k.act == a)?;
         Some([0.0, if k.style == Style::Icon { 41.0 } else { k.r[1] - 27.0 }, W, 26.0])
     }

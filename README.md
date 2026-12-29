@@ -2,7 +2,7 @@
 
 # Calco
 
-<p align="center"><b>Une calculatrice Windows libre, belle et très légère. Elle utilise moins de 2 Mo de RAM.</b></p>
+<p align="center"><b>Une calculatrice Windows libre, belle et très légère. Elle utilise environ 1,3 Mo de RAM.</b></p>
 
 <p align="center">
 <a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/github/v/release/Lucas12346548/Calco?label=version&color=ff9150&cacheSeconds=300" alt="Dernière version"></a>
@@ -155,6 +155,17 @@ Rien ne s'installe sans ton clic.
 Après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'affiche une seule fois par version. Toutes les versions se relisent dans les paramètres, ligne "Historique des mises à jour", même sans Internet.
 
 ## Mémoire
+
+Calco 1.4.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
+
+| | RAM |
+| --- | --- |
+| Au repos, après 40 calculs | 1,3 Mo |
+| Convertisseur ou fonctions scientifiques ouverts | 1,3 Mo |
+| Aide ouverte | 1,4 Mo |
+| Pendant l'ouverture d'un panneau, un instant | 2 Mo |
+
+Un écran réglé sur 150 ou 200 % demande une image plus grande pendant les animations.
 
 Mesures de la version 1.3.0 sur le Windows Server 2025 de GitHub, écran à 100 %, quatre coeurs, animations actives.
 
