@@ -102,8 +102,8 @@ mod win {
         last: Instant,
         running: bool,
         tracking: bool,
-        /// La souris tire un bord de la fenêtre.
-        sizing: bool,
+        /// La souris tire un bord : lequel, la fenêtre et la souris au départ.
+        sizing: Option<(u32, RECT, POINT)>,
     }
 
     impl App {
@@ -302,7 +302,7 @@ mod win {
                 last: Instant::now(),
                 running: false,
                 tracking: false,
-                sizing: false,
+                sizing: None,
             };
 
             // Sinon, le centre de l'écran. Calco ne dépasse jamais sa hauteur.
@@ -470,20 +470,20 @@ mod win {
         let (w, h) = ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
         let by_height = h * W / H;
         let w = match edge {
-            WMSZ_LEFT | WMSZ_RIGHT => w,
-            WMSZ_TOP | WMSZ_BOTTOM => by_height,
+            HTLEFT | HTRIGHT => w,
+            HTTOP | HTBOTTOM => by_height,
             _ => w.max(by_height),
         };
         let (min, max) = (SIZES.0 as f32 / 100.0 * dpi, fit_scale(SIZES.1 as f32 / 100.0 * dpi, work));
         let s = (w.max(1.0) / W).clamp(min.min(max), max);
         let w = (W * s).round();
         let h = (H * (w / W)).round() as i32;
-        if matches!(edge, WMSZ_LEFT | WMSZ_TOPLEFT | WMSZ_BOTTOMLEFT) {
+        if matches!(edge, HTLEFT | HTTOPLEFT | HTBOTTOMLEFT) {
             r.left = r.right - w as i32;
         } else {
             r.right = r.left + w as i32;
         }
-        if matches!(edge, WMSZ_TOP | WMSZ_TOPLEFT | WMSZ_TOPRIGHT) {
+        if matches!(edge, HTTOP | HTTOPLEFT | HTTOPRIGHT) {
             r.top = r.bottom - h;
         } else {
             r.bottom = r.top + h;
@@ -890,6 +890,32 @@ mod win {
                         a.wake(hwnd);
                     });
                 }
+                WM_MOUSEMOVE if with(|a| a.sizing.is_some()) == Some(true) => {
+                    let Some(Some((edge, mut r, from))) = with(|a| a.sizing) else { return 0 };
+                    let mut m: POINT = zeroed();
+                    GetCursorPos(&mut m);
+                    let (dx, dy) = (m.x - from.x, m.y - from.y);
+                    match edge {
+                        HTLEFT | HTTOPLEFT | HTBOTTOMLEFT => r.left += dx,
+                        HTRIGHT | HTTOPRIGHT | HTBOTTOMRIGHT => r.right += dx,
+                        _ => {}
+                    }
+                    match edge {
+                        HTTOP | HTTOPLEFT | HTTOPRIGHT => r.top += dy,
+                        HTBOTTOM | HTBOTTOMLEFT | HTBOTTOMRIGHT => r.bottom += dy,
+                        _ => {}
+                    }
+                    keep_shape(hwnd, edge, &mut r);
+                    with(|a| {
+                        a.scale = (r.right - r.left) as f32 / W;
+                        a.ui.mark_all();
+                    });
+                    SetWindowPos(hwnd, null_mut(), r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                    with(|a| {
+                        a.render(hwnd);
+                        a.wake(hwnd);
+                    });
+                }
                 WM_MOUSEMOVE => {
                     let (x, y) = point(lp);
                     with(|a| {
@@ -944,22 +970,29 @@ mod win {
                     }
                 }
                 WM_NCHITTEST => return border(hwnd, lp).unwrap_or(HTCLIENT) as LRESULT,
-                WM_SIZING => {
-                    with(|a| a.sizing = true);
-                    keep_shape(hwnd, wp as u32, &mut *(lp as *mut RECT));
-                    return 1;
+                // Windows ne redimensionne pas une fenêtre sans cadre : Calco suit la souris lui même.
+                WM_NCLBUTTONDOWN if (HTLEFT..=HTBOTTOMRIGHT).contains(&(wp as u32)) => {
+                    let (mut r, mut m): (RECT, POINT) = (zeroed(), zeroed());
+                    GetWindowRect(hwnd, &mut r);
+                    GetCursorPos(&mut m);
+                    with(|a| a.sizing = Some((wp as u32, r, m)));
+                    SetForegroundWindow(hwnd);
+                    SetCapture(hwnd);
                 }
-                WM_EXITSIZEMOVE => {
+                WM_CAPTURECHANGED => {
                     let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-                    with(|a| {
-                        if std::mem::take(&mut a.sizing) {
-                            a.ui.set_size((a.scale * 9600.0 / dpi).round() as u32);
-                            save_prefs(a.ui.prefs());
-                            a.wake(hwnd);
-                        }
+                    let done = with(|a| {
+                        a.sizing.take()?;
+                        a.ui.set_size((a.scale * 9600.0 / dpi).round() as u32);
+                        save_prefs(a.ui.prefs());
+                        a.wake(hwnd);
+                        Some(())
                     });
-                    save_place(hwnd);
+                    if done.flatten().is_some() {
+                        save_place(hwnd);
+                    }
                 }
+                WM_EXITSIZEMOVE => save_place(hwnd),
                 WM_CHAR => {
                     let c = char::from_u32(wp as u32).unwrap_or('\0');
                     // Ctrl + 0 n'écrit pas un zéro. AltGr compte comme Ctrl + Alt et écrit normalement.
@@ -1022,10 +1055,6 @@ mod win {
                             a.sleep(hwnd);
                         } else {
                             a.ui.mark_all();
-                            if a.sizing {
-                                a.scale = (lp as u32 & 0xffff) as f32 / W;
-                                a.render(hwnd);
-                            }
                             a.wake(hwnd);
                         }
                     });
