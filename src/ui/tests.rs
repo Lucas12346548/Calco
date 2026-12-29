@@ -50,9 +50,9 @@ fn zones_et_robustesse() {
                 }
                 15..=22 => {
                     ui.act([
-                        Act::Science, Act::Convert, Act::Kinds, Act::Side(0), Act::Side(1), Act::Swap, Act::Left, Act::Right, Act::Begin, Act::End, Act::Delete, Act::Undo,
-                        Act::Redo, Act::Reopen, Act::Help, Act::Inverse, Act::Angle, Act::Ch('s'), Act::Ch('!'), Act::Left, Act::Kind((seed >> 9) as usize % 10), Act::Unit((seed >> 9) as usize % 3), Act::Kind(9), Act::Ch(','), Act::Larger, Act::Smaller, Act::Keep,
-                    ][(seed >> 5) as usize % 27]);
+                        Act::Select(Step::Left), Act::Select(Step::Begin), Act::SelectAll, Act::Cut, Act::Science, Act::Convert, Act::Kinds, Act::Side(0), Act::Side(1), Act::Swap, Act::Left, Act::Right, Act::Begin, Act::End, Act::Delete, Act::Undo,
+                        Act::Redo, Act::Reopen, Act::Help, Act::Inverse, Act::Angle, Act::Ch('s'), Act::Ch('!'), Act::Left, Act::Kind((seed >> 9) as usize % 12), Act::Unit((seed >> 9) as usize % 3), Act::Kind(9), Act::Ch(','), Act::Larger, Act::Smaller, Act::Keep,
+                    ][(seed >> 5) as usize % 31]);
                 }
                 23 => ui.set_net([Net::Idle, Net::Loading, Net::Offline][(seed % 3) as usize]),
                 24 => ui.set_rates(crate::units::Rates::read("2026-12-28 USD=1.0677").unwrap()),
@@ -236,7 +236,7 @@ fn formes_et_outils() {
         // Choisir le poids, puis des grammes.
         click(&mut ui, 60.0, 60.0 + dy);
         settle(&mut ui);
-        let [x, y, pw, ph] = ui.placed(Ui::pick(2));
+        let [x, y, pw, ph] = ui.placed(Ui::pick_of(Act::Kind(2)));
         let x = x + ui.left();
         click(&mut ui, x + pw / 2.0, y + ph / 2.0);
         settle(&mut ui);
@@ -545,6 +545,112 @@ fn corriger() {
     }
 }
 
+/// Sélectionner une partie du calcul, à la souris et au clavier, puis l'effacer ou la remplacer.
+#[test]
+fn selectionner() {
+    // Place à l'écran d'un signe du calcul.
+    let place = |ui: &Ui, i: usize| {
+        let fonts = Fonts::load();
+        let (x0, x1, big, min) = ui.zone();
+        let size = (big * ((x1 - x0) / fonts.measure(&ui.main, big, Regular)).min(1.0)).max(min);
+        let (t, at) = ui.ed.text_at(i);
+        x1 - fonts.measure(&t, size, Regular) + fonts.measure(&t[..at], size, Regular)
+    };
+    let drag = |ui: &mut Ui, a: usize, b: usize, y: f32| {
+        draw(ui);
+        let (from, to) = (place(ui, a), place(ui, b));
+        ui.pointer_down(from, y);
+        for k in 1..=6 {
+            ui.pointer_move(from + (to - from) * k as f32 / 6.0, y);
+        }
+        assert_eq!(ui.pointer_up(to, y), Effect::None);
+    };
+    for (w, convert) in [(W, false), (W, true), (1000.0, false)] {
+        let y = if convert { 108.0 } else { 130.0 };
+        let mut ui = Ui::new();
+        ui.set_view(w, H, false);
+        if convert {
+            ui.act(Act::Convert);
+        }
+        press(&mut ui, "125+34×2");
+        for (a, b) in [(3, 6), (6, 3)] {
+            drag(&mut ui, a, b, y);
+            assert_eq!((ui.ed.selection(), ui.clipboard_text()), (Some((3, 6)), Ok("+34".into())));
+        }
+        draw(&mut ui);
+        press(&mut ui, "<");
+        assert_eq!(shown(&ui), "125×2");
+        press(&mut ui, "Z");
+        assert_eq!((shown(&ui).as_str(), ui.ed.selection()), ("125+34×2", None));
+        // Taper remplace la sélection, avec le clavier ou un clic sur une touche.
+        drag(&mut ui, 4, 6, y);
+        let seven = ui.keys.iter().find(|k| k.act == Act::Ch('7')).map(|k| (k.r[0] + 9.0, k.r[1] + 9.0)).unwrap();
+        click(&mut ui, seven.0, seven.1);
+        assert_eq!(shown(&ui), "125+7×2");
+        // Un clic simple enlève la sélection et place le curseur.
+        drag(&mut ui, 0, 3, y);
+        draw(&mut ui);
+        let x = place(&ui, 4);
+        click(&mut ui, x, y);
+        assert_eq!((ui.ed.selection(), ui.ed.cur), (None, 4));
+        // Un double clic prend le nombre.
+        ui.clicked = None;
+        let x = place(&ui, 1);
+        click(&mut ui, x, y);
+        click(&mut ui, x, y);
+        assert_eq!(ui.ed.selection(), Some((0, 3)));
+        press(&mut ui, "9");
+        assert_eq!(shown(&ui), "9+7×2");
+    }
+    // Au clavier : Maj et les flèches, Ctrl + A, couper.
+    let mut ui = Ui::new();
+    press(&mut ui, "12+345");
+    for _ in 0..2 {
+        ui.act(Act::Select(Step::Left));
+    }
+    assert_eq!(ui.clipboard_text(), Ok("45".into()));
+    ui.act(Act::Select(Step::Right));
+    assert_eq!(ui.clipboard_text(), Ok("5".into()));
+    ui.act(Act::Select(Step::Begin));
+    assert_eq!(ui.clipboard_text(), Ok("12+345".into()));
+    ui.act(Act::Right);
+    assert_eq!((ui.ed.selection(), ui.ed.cur), (None, 6));
+    ui.act(Act::Select(Step::Left));
+    ui.act(Act::Cut);
+    assert_eq!((shown(&ui).as_str(), ui.clipboard_text()), ("12+34", Ok("46".into())));
+    ui.act(Act::SelectAll);
+    press(&mut ui, "D");
+    assert!(ui.ed.expr.is_empty() && ui.can_undo_clear());
+    for a in [Act::SelectAll, Act::Cut, Act::Select(Step::Left)] {
+        assert_eq!((ui.act(a), ui.ed.selection()), (Effect::None, None), "rien à sélectionner");
+    }
+    // Le résultat se corrige aussi, et Ctrl + Z rend le calcul.
+    press(&mut ui, "1200×3=");
+    drag_result(&mut ui);
+    assert_eq!(ui.clipboard_text(), Ok("36".into()));
+    press(&mut ui, "5");
+    assert_eq!(shown(&ui), "500");
+    press(&mut ui, "ZZ");
+    assert_eq!(shown(&ui), "3600");
+    // Un clic sans bouger copie toujours le résultat.
+    ui.clicked = None;
+    draw(&mut ui);
+    assert_eq!((click(&mut ui, W - 60.0, 130.0), ui.clipboard_text()), (Effect::Copy, Ok("3600".into())));
+}
+/// Passe la souris du bord gauche jusqu'au milieu du résultat 3 600.
+fn drag_result(ui: &mut Ui) {
+    draw(ui);
+    let fonts = Fonts::load();
+    let (.., x1, _, _) = ui.zone();
+    let all = fonts.measure(&ui.main, BIG, Regular);
+    let half = x1 - fonts.measure("00", BIG, Regular);
+    assert_eq!(ui.hit(x1 - all - 10.0, 130.0), Some(Act::Copy));
+    ui.pointer_down(x1 - all - 10.0, 130.0);
+    ui.pointer_move(x1 - all + 20.0, 130.0);
+    ui.pointer_move(half, 130.0);
+    ui.pointer_up(half, 130.0);
+}
+
 /// Ctrl + Z rend chaque étape, dans l'ordre, et Ctrl + Y les refait.
 #[test]
 fn annuler() {
@@ -605,7 +711,7 @@ fn convertir() {
     let pick = |ui: &mut Ui, chip: (f32, f32), i: usize| {
         click(ui, chip.0, chip.1);
         settle(ui);
-        let r = Ui::pick(i);
+        let r = if ui.kind == Panel::Kinds { Ui::pick_of(Act::Kind(i)) } else { Ui::pick(i) };
         ui.scroll = (r[1] - 40.0).clamp(0.0, ui.max_scroll());
         ui.scroll_to = ui.scroll;
         let [x, y, w, h] = ui.placed(r);
@@ -619,6 +725,9 @@ fn convertir() {
     for (k, kind) in crate::units::KINDS.iter().enumerate() {
         assert_eq!(pick(&mut ui, kinds, k), if k == crate::units::MONEY { Effect::Rates } else { Effect::Save }, "{}", kind.name);
         assert_eq!(ui.conv.kind, k);
+        if crate::units::is_price(k) {
+            continue;
+        }
         for i in 0..kind.units.len() {
             pick(&mut ui, from, i);
             assert_eq!(ui.conv.unit[0], i);
@@ -647,7 +756,7 @@ fn convertir() {
     let mut again = Ui::new();
     again.set_prefs(kept, false);
     assert_eq!((again.conv.kind, again.conv.unit), (0, [1, 0]));
-    for bad in [u32::MAX, 0x0A_00_00, 0x09_04_00, 0x03_03_00, 0x03_00_09] {
+    for bad in [u32::MAX, 0x0C_00_00, 0x0A_02_00, 0x0B_00_12, 0x09_04_00, 0x03_03_00, 0x03_00_09] {
         again.set_prefs(Prefs { convert: bad, ..Prefs::default() }, false);
         assert_eq!((again.conv.kind, again.conv.unit), (0, [1, 0]), "{bad:x}");
     }
@@ -656,6 +765,70 @@ fn convertir() {
     assert!(ui.conv.open);
     ui.escape();
     assert!(!ui.conv.open);
+}
+
+/// TVA et remises : chaque taux à la souris, les deux sens, le montant, et le choix gardé.
+#[test]
+fn tva_et_remises() {
+    use crate::units::{KINDS, SALE, VAT};
+    let fonts = Fonts::load();
+    let mut ui = Ui::new();
+    ui.act(Act::Convert);
+    ui.act(Act::Kinds);
+    settle(&mut ui);
+    let [x, y, w, h] = ui.placed(Ui::pick_of(Act::Kind(VAT)));
+    assert_eq!(click(&mut ui, x + w / 2.0, y + h / 2.0), Effect::Save);
+    settle(&mut ui);
+    press(&mut ui, "100");
+    draw(&mut ui);
+    let hint = |ui: &Ui| ui.conv.hint(ui.ed.eval().ok()).replace(['\u{202f}', '\u{2009}'], " ");
+    assert_eq!((ui.clipboard_text(), hint(&ui).as_str()), (Ok("120".into()), "TVA : 20"));
+    assert_eq!((ui.conv.label(0).0, ui.conv.label(1)), ("HT", ("TTC", "TVA 20 %".into())));
+    // Un clic sur HT part du prix TTC, sans changer ce qui est tapé. Les flèches font pareil.
+    assert_eq!(click(&mut ui, 60.0, 108.0), Effect::Save);
+    assert!(!ui.opened());
+    assert_eq!((ui.clipboard_text(), hint(&ui).as_str(), ui.conv.label(0).0, ui.conv.label(1).0), (Ok("83,33".into()), "TVA : 16,67", "TTC", "HT"));
+    click(&mut ui, 308.0, 60.0);
+    assert_eq!(ui.clipboard_text(), Ok("120".into()));
+    // Chaque taux se choisit à la souris et tient dans sa carte.
+    for kind in [VAT, SALE] {
+        ui.act(Act::Kind(kind));
+        for (i, u) in KINDS[kind].units.iter().enumerate() {
+            click(&mut ui, 60.0, 166.0);
+            settle(&mut ui);
+            assert!(ui.opened());
+            let r = Ui::pick(i);
+            ui.scroll = (r[1] - 40.0).clamp(0.0, ui.max_scroll());
+            ui.scroll_to = ui.scroll;
+            let [x, y, w, h] = ui.placed(r);
+            assert!(fonts.measure(u.name, 11.5, Regular) < w - 20.0, "{}", u.name);
+            assert_eq!(click(&mut ui, x + w / 2.0, y + h / 2.0), Effect::Save);
+            settle(&mut ui);
+            assert_eq!((ui.conv.unit, ui.opened()), ([0, i], false));
+            draw(&mut ui);
+        }
+    }
+    // Remise de 20 % sur un calcul entier.
+    press(&mut ui, "C2×40");
+    ui.act(Act::Side(1));
+    ui.act(Act::Unit(3));
+    assert_eq!((ui.clipboard_text(), hint(&ui).as_str(), ui.conv.label(1)), (Ok("64".into()), "Remise : 16", ("Après", "remise 20 %".into())));
+    ui.act(Act::Swap);
+    assert_eq!((ui.clipboard_text(), ui.conv.label(0).0, ui.conv.label(1).0), (Ok("100".into()), "Après", "Avant"));
+    // Un prix montre ses centimes.
+    press(&mut ui, "C");
+    assert_eq!(hint(&ui), "Tape le prix");
+    ui.act(Act::Swap);
+    press(&mut ui, "49,875");
+    assert_eq!((ui.conv.show(ui.converted().unwrap().unwrap()).as_str(), ui.clipboard_text()), ("39,90", Ok("39,9".into())));
+    // Le sens et le taux reviennent à la prochaine ouverture.
+    ui.act(Act::Swap);
+    let mut again = Ui::new();
+    again.set_prefs(ui.prefs(), false);
+    assert_eq!((again.conv.kind, again.conv.unit), (SALE, [1, 3]));
+    // Sortir rend la calculatrice, le calcul reste.
+    ui.act(Act::Convert);
+    assert_eq!(shown(&ui), "49,875");
 }
 
 /// Les fonctions scientifiques : cachées, elles ne répondent pas. Montrées, chaque touche répond à sa place.
@@ -724,7 +897,7 @@ fn heures() {
     ui.act(Act::Convert);
     ui.act(Act::Kinds);
     settle(&mut ui);
-    let [x, y, w, h] = ui.placed(Ui::pick(9));
+    let [x, y, w, h] = ui.placed(Ui::pick_of(Act::Kind(9)));
     assert!(y + h < H - 8.0, "la carte Heures se voit sans défiler");
     assert_eq!(click(&mut ui, x + w / 2.0, y + h / 2.0), Effect::Save);
     settle(&mut ui);

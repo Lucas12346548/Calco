@@ -18,7 +18,7 @@ function Code($argument) {
 $cles = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall'
 $bureau = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Calco.lnk'
 $menu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Calco.lnk'
-foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELANCER /LOG=x'), @('1.3.0', '/S', '/S /RELANCER'), @("1.4.0", "/S", "/S /RELANCER"), @("1.5.0", "/S", "/S /RELANCER"))) {
+foreach ($v in @(@('1.1.0', '/S', '/S /RELANCER'), @('1.2.0', '/VERYSILENT', '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /RELANCER /LOG=x'), @('1.3.0', '/S', '/S /RELANCER'), @("1.4.0", "/S", "/S /RELANCER"), @("1.5.0", "/S", "/S /RELANCER"), @("1.6.0", "/S", "/S /RELANCER"))) {
     $ancien = Join-Path $env:TEMP "Calco-$($v[0]).exe"
     Invoke-WebRequest "https://github.com/Lucas12346548/Calco/releases/download/v$($v[0])/Calco-$($v[0])-Installateur.exe" -OutFile $ancien
     Start-Process $ancien -ArgumentList $v[1] -Wait

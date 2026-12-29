@@ -73,6 +73,10 @@ pub enum Act {
     Delete,
     Undo,
     Redo,
+    /// Étend la sélection : Maj et une flèche, Début ou Fin. Puis tout, et couper.
+    Select(Step),
+    SelectAll,
+    Cut,
     /// Le petit calcul au dessus du résultat.
     Reopen,
     Help,
@@ -108,6 +112,14 @@ pub enum Act {
     Copy,
     Update,
     Item(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Step {
+    Left,
+    Right,
+    Begin,
+    End,
 }
 
 /// Ce que la fenêtre doit faire après une action.
@@ -304,6 +316,10 @@ pub struct Ui {
     item_hover: Option<usize>,
     hover: Option<Act>,
     down: Option<Act>,
+    /// Bouton de la souris enfoncé sur le calcul : où, et si la sélection a commencé.
+    drag: Option<(f32, bool)>,
+    /// Dernier clic sur le calcul, pour reconnaître un double clic.
+    clicked: Option<(std::time::Instant, f32)>,
     pinned: bool,
     phase: Phase,
     news: Option<Box<News>>,
@@ -472,6 +488,8 @@ impl Ui {
             item_hover: None,
             hover: None,
             down: None,
+            drag: None,
+            clicked: None,
             pinned: false,
             phase: Phase::Idle,
             news: None,
@@ -885,6 +903,22 @@ impl Ui {
 
     /// Renvoie vrai si l'élément survolé a changé. Sinon, rien à redessiner.
     pub fn pointer_move(&mut self, x: f32, y: f32) -> bool {
+        if let Some((from, on)) = self.drag {
+            if !on && (x - from).abs() < 4.0 {
+                return false;
+            }
+            if !on {
+                self.drag = Some((from, true));
+                self.down = None;
+                self.open_result();
+                self.caret_to(from);
+                self.ed.anchor = Some(self.ed.cur);
+            }
+            let (was, anchor) = (self.ed.cur, self.ed.anchor);
+            self.caret_to(x);
+            self.ed.anchor = anchor;
+            return !on || was != self.ed.cur;
+        }
         let h = self.hit(x, y);
         let changed = h != self.hover;
         if changed {
@@ -904,8 +938,8 @@ impl Ui {
             }
             match a {
                 Some(Act::Undo | Act::Reopen | Act::Kinds | Act::Swap | Act::Side(_)) => self.mark(self.display()),
-                Some(Act::Kind(i) | Act::Unit(i)) => {
-                    let r = self.placed(Self::pick(i));
+                Some(a @ (Act::Kind(_) | Act::Unit(_))) => {
+                    let r = self.placed(Self::pick_of(a));
                     self.mark_in(grow(r, 3.0));
                 }
                 Some(Act::Item(i)) => {
@@ -931,6 +965,24 @@ impl Ui {
     /// Les touches de calcul réagissent dès l'appui, les autres au relâchement.
     pub fn pointer_down(&mut self, x: f32, y: f32) -> Effect {
         self.down = self.hit(x, y);
+        // Le résultat d'une conversion se copie. Le reste se sélectionne.
+        let text = self.down == Some(Act::Caret) || self.down == Some(Act::Copy) && !self.conv.open;
+        if text {
+            let twice = self.clicked.take().is_some_and(|(t, at)| t.elapsed().as_millis() < 450 && (x - at).abs() < 5.0);
+            self.drag = Some((x, false));
+            if self.ed.anchor.take().is_some() {
+                self.mark(self.display());
+            }
+            if twice && !self.ed.expr.is_empty() {
+                self.drag = None;
+                self.down = None;
+                self.open_result();
+                self.caret_to(x);
+                self.ed.select_word();
+                return Effect::None;
+            }
+            self.clicked = Some((std::time::Instant::now(), x));
+        }
         match self.down {
             Some(Act::Caret) => {
                 self.caret_to(x);
@@ -948,6 +1000,10 @@ impl Ui {
         }
     }
     pub fn pointer_up(&mut self, x: f32, y: f32) -> Effect {
+        if self.drag.take().is_some_and(|d| d.1) {
+            self.down = None;
+            return Effect::None;
+        }
         let was = self.down.take();
         match was {
             None | Some(Act::Caret) => Effect::None,
@@ -956,6 +1012,18 @@ impl Ui {
             _ => Effect::None,
         }
     }
+    /// Rend le résultat affiché corrigeable, chiffre par chiffre. Ctrl + Z le rend.
+    fn open_result(&mut self) {
+        if self.ed.done {
+            let before = self.ed.snap();
+            self.ed.open_result();
+            self.remember(before, false);
+            self.refresh();
+            // Le texte change de place : il se cale tout de suite.
+            self.size = self.fit.get();
+        }
+    }
+
     pub fn wheel(&mut self, notches: f32) -> bool {
         if let Some(m) = self.modal.as_mut().filter(|m| m.open) {
             return m.scroll_by(-notches * 72.0);
@@ -1029,7 +1097,7 @@ impl Ui {
     pub fn act(&mut self, a: Act) -> Effect {
         let before = self.ed.snap();
         let e = self.run_act(a);
-        if !matches!(a, Act::Undo | Act::Redo | Act::Reopen | Act::Left) {
+        if !matches!(a, Act::Undo | Act::Redo | Act::Reopen | Act::Left | Act::Select(_) | Act::SelectAll) {
             self.remember(before, matches!(a, Act::Clear | Act::Delete));
         }
         e
@@ -1095,10 +1163,44 @@ impl Ui {
             }
             Act::Inverse => self.ed.inverse(),
             Act::Caret => return Effect::None,
+            Act::SelectAll | Act::Select(_) => {
+                if self.ed.expr.is_empty() {
+                    return Effect::None;
+                }
+                self.open_result();
+                let from = self.ed.anchor.unwrap_or(self.ed.cur);
+                match a {
+                    Act::Select(Step::Left) => self.ed.left(),
+                    Act::Select(Step::Right) => self.ed.right(),
+                    Act::Select(Step::Begin) => self.ed.go(0),
+                    _ => self.ed.go(usize::MAX),
+                }
+                self.ed.anchor = Some(if a == Act::SelectAll { 0 } else { from });
+                self.caret = true;
+                self.mark(self.display());
+                return Effect::None;
+            }
+            Act::Cut => {
+                if self.ed.selection().is_none() {
+                    return Effect::None;
+                }
+                self.ed.cut();
+            }
             Act::Left | Act::Reopen if self.ed.done => self.step(true),
             Act::Left | Act::Right | Act::Begin | Act::End => {
                 if self.ed.expr.is_empty() || self.ed.done {
                     return Effect::None;
+                }
+                // Une flèche quitte la sélection par le bon bout.
+                let sel = self.ed.selection();
+                self.ed.anchor = None;
+                match (a, sel) {
+                    (Act::Left, Some((at, _))) | (Act::Right, Some((_, at))) => {
+                        self.ed.go(at);
+                        self.mark(self.display());
+                        return Effect::None;
+                    }
+                    _ => {}
                 }
                 match a {
                     Act::Left => self.ed.left(),
@@ -1111,7 +1213,7 @@ impl Ui {
                 return Effect::None;
             }
             Act::Reopen => return Effect::None,
-            Act::Delete if self.ed.at_end() => return self.run_act(Act::Clear),
+            Act::Delete if self.ed.at_end() && self.ed.selection().is_none() => return self.run_act(Act::Clear),
             Act::Delete => self.ed.delete(),
             Act::Undo => self.step(true),
             Act::Redo => self.step(false),
@@ -1157,15 +1259,21 @@ impl Ui {
             Act::Unit(i) => {
                 if let Panel::Units(s) = self.kind {
                     // La même unité des deux côtés n'a pas de sens : les deux s'échangent.
-                    if self.conv.unit[1 - s] == i && self.conv.kind != crate::units::HOURS {
+                    let price = crate::units::is_price(self.conv.kind);
+                    if self.conv.unit[1 - s] == i && self.conv.kind != crate::units::HOURS && !price {
                         self.conv.unit.swap(0, 1);
                     }
                     self.conv.unit[s] = i;
                 }
                 return self.converter_changed();
             }
+            Act::Side(0) if crate::units::is_price(self.conv.kind) => return self.run_act(Act::Swap),
             Act::Swap => {
-                self.conv.unit.swap(0, 1);
+                if crate::units::is_price(self.conv.kind) {
+                    self.conv.unit[0] = 1 - self.conv.unit[0];
+                } else {
+                    self.conv.unit.swap(0, 1);
+                }
                 self.sync_hours();
                 self.mark(self.display());
                 self.prefs.convert = self.conv.code();
@@ -1360,6 +1468,10 @@ impl Ui {
 
     fn refresh(&mut self) {
         self.mark(self.display());
+        // Dans une fenêtre large, on tape pendant que les remises montrent leur prix.
+        if matches!(self.kind, Panel::Units(_)) {
+            self.mark_panel();
+        }
         self.error = false;
         self.settle = 1.0;
         let main = if self.ed.expr.is_empty() { "0".into() } else { self.ed.text() };
@@ -1379,6 +1491,10 @@ impl Ui {
 
     /// Texte à copier : le résultat affiché ou l'aperçu. Un calcul impossible n'a rien à copier.
     pub fn clipboard_text(&self) -> Result<String, engine::Error> {
+        if let Some((a, b)) = self.ed.selection() {
+            let ((t, a), (_, b)) = (self.ed.text_at(a), self.ed.text_at(b));
+            return Ok(t[a..b].replace(['\u{2009}', '\u{202f}'], ""));
+        }
         if self.conv.open {
             // Sans taux de change, il n'y a rien à copier.
             let hours = self.conv.in_time(1);
@@ -1665,6 +1781,14 @@ impl Ui {
         let left = x1 + shift - w;
         self.text_x.set(left.max(x0));
         let base = y + size * 0.36;
+        if let Some((a, b)) = self.ed.selection() {
+            let at = |i: usize| {
+                let (t, i) = self.ed.text_at(i);
+                (left + dx + c.measure(&t[..i], size, Regular)).clamp(x0 - 1.0, x1 + 1.0)
+            };
+            let (a, b) = (at(a), at(b));
+            c.rrect(a, base - size * 0.86, b - a, size * 1.12, 5.0, p.accent, 0.38);
+        }
         c.clip(x0, y - big * 0.8, room + 2.0, big * 1.6);
         c.text(&self.main, left + dx, base, size, Regular, color, 1.0);
         if self.caret_on() {
@@ -1842,7 +1966,9 @@ impl Ui {
             Panel::Settings => "Paramètres",
             Panel::Notes => "Historique des mises à jour",
             Panel::Help => "Comment utiliser Calco",
-            Panel::Kinds => "Que veux tu convertir ?",
+            Panel::Kinds => "Que veux tu calculer ?",
+            Panel::Units(_) if self.conv.kind == crate::units::VAT => "Quel taux de TVA ?",
+            Panel::Units(_) if self.conv.kind == crate::units::SALE => "Quelle remise ?",
             Panel::Units(0) => "Convertir depuis",
             Panel::Units(_) => "Convertir vers",
         };
@@ -1976,7 +2102,7 @@ fn tip_text(a: Act) -> Option<&'static str> {
         Act::Themes => "Thèmes (T)",
         Act::Pin => "Toujours au dessus",
         Act::Settings => "Paramètres et aide (S)",
-        Act::Convert => "Convertir (C)",
+        Act::Convert => "Convertir, TVA, remises (C)",
         Act::Maximize => "Plein écran (F11)",
         Act::Science => "Fonctions scientifiques (F)",
         Act::Angle => "Degrés ou radians",

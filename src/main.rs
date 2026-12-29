@@ -14,7 +14,7 @@ fn main() {
 mod win {
     use calco_core::canvas::{Canvas, Fonts};
     use calco_core::engine::map_char;
-    use calco_core::ui::{Act, Effect, H, LOW, Net, Phase, Prefs, SIZES, Ui, W, scale_for};
+    use calco_core::ui::{Act, Effect, H, LOW, Net, Phase, Prefs, SIZES, Step, Ui, W, scale_for};
     use calco_core::units::Rates;
     use calco_core::{notes, touche};
     use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
@@ -1079,6 +1079,12 @@ mod win {
                                 Effect::None
                             });
                         }
+                        '\u{1}' => act(hwnd, |u| u.act(Act::SelectAll)),
+                        // Couper : copier, puis effacer.
+                        '\u{18}' if with(|a| a.ui.ed.selection().is_some()) == Some(true) => {
+                            act(hwnd, |u| u.copy());
+                            act(hwnd, |u| u.act(Act::Cut));
+                        }
                         '\u{1a}' => act(hwnd, |u| u.act(Act::Undo)),
                         '\u{19}' => act(hwnd, |u| u.act(Act::Redo)),
                         'c' | 'C' => act(hwnd, |u| u.act(Act::Convert)),
@@ -1101,6 +1107,14 @@ mod win {
                     VK_DELETE => act(hwnd, |u| u.act(Act::Delete)),
                     VK_F1 => act(hwnd, |u| u.act(Act::Help)),
                     VK_F11 => act(hwnd, |u| u.act(Act::Maximize)),
+                    k @ (VK_LEFT | VK_RIGHT | VK_HOME | VK_END) if down(VK_SHIFT) => act(hwnd, |u| {
+                        u.act(Act::Select(match k {
+                            VK_LEFT => Step::Left,
+                            VK_RIGHT => Step::Right,
+                            VK_HOME => Step::Begin,
+                            _ => Step::End,
+                        }))
+                    }),
                     VK_LEFT => act(hwnd, |u| u.act(Act::Left)),
                     VK_RIGHT => act(hwnd, |u| u.act(Act::Right)),
                     VK_F9 => act(hwnd, |u| u.act(Act::Sign)),

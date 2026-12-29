@@ -13,7 +13,7 @@
 
 <p align="center"><a href="https://github.com/Lucas12346548/Calco/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-ff9150?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#convertir">Convertir</a> · <a href="#fenêtre">Fenêtre</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
+<p align="center"><a href="#installer">Installer</a> · <a href="#calculer">Calculer</a> · <a href="#convertir">Convertir</a> · <a href="#tva-et-remises">TVA et remises</a> · <a href="#fenêtre">Fenêtre</a> · <a href="#raccourcis">Raccourcis</a> · <a href="#mise-à-jour">Mise à jour</a> · <a href="#mémoire">Mémoire</a> · <a href="#questions">Questions</a></p>
 
 <p align="center"><img src="images/demo.gif" width="340" alt="Calco calcule un prix, enlève 10 % et ouvre l'historique"></p>
 
@@ -36,15 +36,16 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier.
 2. Priorités et parenthèses, avec tout le calcul à l'écran.
 3. Racine, carré, puissance, pi et pourcentages, plus douze fonctions scientifiques.
 4. Convertisseur : douze monnaies et huit types d'unités.
-5. Calcul d'heures : 2h45 + 1h30 donne 4h15.
-6. Correction au milieu du calcul, annuler et refaire.
-7. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
-8. Historique des 50 derniers calculs, gardé après la fermeture.
-9. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
-10. Fenêtre adaptable : n'importe quelle forme, plein écran ou moitié d'écran. Elle se rouvre au même endroit et peut rester au dessus des autres.
-11. Copier et coller un calcul entier.
-12. Une aide dans les paramètres, et le nom de chaque bouton sous la souris.
-13. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
+5. TVA et remises : prix HT, TTC, et prix en solde.
+6. Calcul d'heures : 2h45 + 1h30 donne 4h15.
+7. Correction au milieu du calcul, sélection à la souris, annuler et refaire.
+8. Calcul décimal exact : 0,1 + 0,2 donne 0,3.
+9. Historique des 50 derniers calculs, gardé après la fermeture.
+10. Dix huit thèmes, sombres et clairs, avec l'option Suivre Windows.
+11. Fenêtre adaptable : n'importe quelle forme, plein écran ou moitié d'écran. Elle se rouvre au même endroit et peut rester au dessus des autres.
+12. Copier et coller un calcul entier.
+13. Une aide dans les paramètres, et le nom de chaque bouton sous la souris.
+14. Un programme de moins de 1 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![Calco pendant la frappe, après le résultat, avec l'historique et avec les paramètres](images/ecrans.png)
 
@@ -76,7 +77,7 @@ Pour vérifier le fichier, compare le résultat de `Get-FileHash` avec l'emprein
 
 La touche `( )` ouvre ou ferme la parenthèse selon le calcul. Une parenthèse oubliée à la fin se ferme toute seule.
 
-**Corriger** : clique sur le chiffre à changer, ou utilise les flèches gauche et droite. Ctrl + Z annule. Après la touche C, un bouton Annuler rend le calcul. Après `=`, clique sur le petit calcul au dessus du résultat pour le reprendre.
+**Corriger** : clique sur le chiffre à changer, ou utilise les flèches gauche et droite. Pour effacer une partie, passe la souris dessus en gardant le clic, puis appuie sur Retour arrière. Si tu tapes, la sélection est remplacée. Un double clic prend un nombre entier. Ctrl + Z annule. Après la touche C, un bouton Annuler rend le calcul. Après `=`, clique sur le petit calcul au dessus du résultat pour le reprendre.
 
 **Fonctions scientifiques** : la touche `f(x)` les montre. Appuie sur sin, tape 30, le résultat est 0,5. La touche Deg passe les angles en radians.
 
@@ -87,12 +88,28 @@ Clique sur le résultat pour le copier. Clique sur une ligne de l'historique pou
 ![Le convertisseur, les fonctions scientifiques et l'aide](images/fonctions.png)
 
 1. Clique sur les deux flèches en haut, ou appuie sur C.
-2. Choisis le type en haut à gauche : argent, longueur, poids, température, données, temps, vitesse, surface ou volume.
+2. Choisis le type en haut à gauche : argent, TVA, remise, heures, longueur, poids, température, données, temps, vitesse, surface ou volume.
 3. Tape ton nombre, ou un calcul entier. Le résultat arrive tout seul.
 
 Clique sur une unité pour la changer. Les flèches à droite échangent les deux.
 
 Les taux de change sont ceux de la [Banque centrale européenne](https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html). Elle les publie une fois par jour ouvré, à titre d'information : ta banque applique le sien. Calco affiche leur date et garde les derniers pour marcher sans Internet.
+
+## TVA et remises
+
+<img src="images/prix.png" width="960" alt="TVA, choix du taux et remise dans Calco">
+
+Ouvre le convertisseur avec les deux flèches, puis choisis TVA ou Remise.
+
+| Tu veux | Fais |
+| --- | --- |
+| le prix TTC | choisis TVA, tape le prix HT |
+| le prix HT | clique sur HT, il devient TTC, puis tape ton prix |
+| un autre taux | clique sur le bouton du bas |
+| le prix en solde | choisis Remise, tape le prix, choisis le pourcentage en bas |
+| le prix avant la remise | clique sur Avant, puis tape le prix en solde |
+
+Le montant de la TVA ou de la remise est écrit en haut. Les taux sont ceux de France, de Corse, des Antilles et de La Réunion, de Belgique, du Luxembourg et de Suisse, relevés en décembre 2026. Vérifie le taux de ton produit avant une facture. Pour un pourcentage absent, tape `80 − 37 %` dans la calculatrice.
 
 ## Calculer des heures
 
@@ -156,6 +173,9 @@ Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix. Av
 | Échap | fermer ce qui est ouvert, puis tout effacer |
 | Suppr | effacer après le curseur, ou tout si le curseur est à la fin |
 | Flèches gauche et droite, Début, Fin | déplacer le curseur |
+| Maj + flèches, Début, Fin | sélectionner |
+| Ctrl + A | tout sélectionner |
+| Ctrl + X | couper la sélection |
 | Ctrl + Z, Ctrl + Y | annuler, refaire |
 | Retour arrière | effacer le dernier caractère |
 | F9 | changer le signe |
@@ -172,7 +192,7 @@ Clique sur le rond en haut à gauche, ou appuie sur T. Calco garde ton choix. Av
 | Ctrl + molette, Ctrl + `+`, Ctrl + `-` | changer la taille |
 | Ctrl + 0 | taille de base |
 | F11 | plein écran, puis retour |
-| Ctrl + C | copier le résultat |
+| Ctrl + C | copier le résultat, ou la sélection |
 | Ctrl + V | coller un calcul |
 
 Le point et la virgule marchent tous les deux. Pendant un calcul d'heures, H écrit `h` : l'historique s'ouvre avec son bouton.
@@ -195,7 +215,7 @@ Après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'aff
 
 ## Mémoire
 
-Calco 1.6.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
+Calco 1.7.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
 
 | | RAM |
 | --- | --- |

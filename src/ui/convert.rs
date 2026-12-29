@@ -59,12 +59,30 @@ impl Converter {
     }
     pub fn set_code(&mut self, n: u32) {
         let [_, k, a, b] = n.to_be_bytes().map(usize::from);
-        if KINDS.get(k).is_some_and(|k| a < k.units.len() && b < k.units.len()) {
+        if KINDS.get(k).is_some_and(|n| a < if units::is_price(k) { 2 } else { n.units.len() } && b < n.units.len()) {
             (self.kind, self.unit) = (k, [a, b]);
         }
     }
     fn sign(&self, i: usize) -> &'static str {
         KINDS[self.kind].units[self.unit[i]].sign
+    }
+    /// Texte du bouton de gauche d'une carte : en grand, puis en petit.
+    pub(super) fn label(&self, i: usize) -> (&'static str, String) {
+        let u = &KINDS[self.kind].units[self.unit[i]];
+        if !units::is_price(self.kind) {
+            return (u.sign, u.name.into());
+        }
+        // Vrai : le prix sans la TVA, ou d'avant la remise.
+        let first = (self.unit[0] == 0) == (i == 0);
+        let rate = KINDS[self.kind].units[self.unit[1]].sign;
+        match (self.kind == units::VAT, first, i) {
+            (true, true, 0) => ("HT", "hors taxe".into()),
+            (true, false, 0) => ("TTC", "taxe comprise".into()),
+            (true, first, _) => (if first { "HT" } else { "TTC" }, format!("TVA {rate}")),
+            (false, true, 0) => ("Avant", "prix normal".into()),
+            (false, false, 0) => ("Après", "prix en solde".into()),
+            (false, first, _) => (if first { "Avant" } else { "Après" }, format!("remise {}", rate.trim_start_matches('−'))),
+        }
     }
     pub fn convert(&self, v: Val) -> Option<Val> {
         let v = units::convert(self.kind, self.unit[0], self.unit[1], v, self.rates.as_deref())?;
@@ -77,10 +95,15 @@ impl Converter {
     }
     /// Un résultat, prêt à être lu.
     pub fn show(&self, v: Val) -> String {
-        engine::show(v, self.in_time(1))
+        let mut t = engine::show(v, self.in_time(1));
+        // 119,9 se lit 119,90 : c'est un prix.
+        if units::is_price(self.kind) && t.rfind(',').is_some_and(|i| i + 2 == t.len()) {
+            t.push('0');
+        }
+        t
     }
     /// « 1 km = 0,621371192 mi », ou pourquoi il n'y a pas de taux.
-    fn hint(&self, typed: Option<Val>) -> String {
+    pub(super) fn hint(&self, typed: Option<Val>) -> String {
         if self.kind == MONEY {
             let state = match (&self.rates, self.net) {
                 (_, Net::Loading) => return "Lecture des taux…".into(),
@@ -90,6 +113,14 @@ impl Converter {
                 (None, _) => "Taux absents".into(),
             };
             return state;
+        }
+        if units::is_price(self.kind) {
+            let u = &KINDS[self.kind].units[self.unit[1]];
+            let (Some(a), Some(b)) = (typed, typed.and_then(|v| self.convert(v))) else {
+                return if self.kind == units::VAT { format!("{} : {}", u.name, u.sign) } else { "Tape le prix".into() };
+            };
+            let gap = Val::F((b.f() - a.f()).abs());
+            return format!("{} {}", if self.kind == units::VAT { "TVA :" } else { "Remise :" }, self.show(units::nice(self.kind, gap)));
         }
         if self.kind == HOURS {
             // La même durée sous une autre forme, ou un exemple tant que rien n'est tapé.
@@ -166,10 +197,21 @@ impl Ui {
     }
     pub(super) fn hit_pick(&self, x: f32, ly: f32) -> Option<Act> {
         let i = (0..self.picks()).find(|&i| inside(Self::pick(i), x, ly))?;
-        Some(if self.kind == Panel::Kinds { Act::Kind(i) } else { Act::Unit(i) })
+        Some(if self.kind == Panel::Kinds { Act::Kind(units::ORDER[i]) } else { Act::Unit(i) })
+    }
+
+    /// Carte de cette action dans le choix ouvert.
+    pub(super) fn pick_of(a: Act) -> [f32; 4] {
+        Self::pick(match a {
+            Act::Kind(k) => units::ORDER.iter().position(|o| *o == k).unwrap_or(0),
+            Act::Unit(i) => i,
+            _ => 0,
+        })
     }
 
     pub(super) fn draw_picks(&self, c: &mut Canvas, p: &Palette, dy: f32) {
+        // Chaque remise montre déjà son prix.
+        let price = self.ed.eval().ok().filter(|_| self.conv.kind == units::SALE && !self.ed.expr.is_empty());
         for i in 0..self.picks() {
             let [x, y, w, h] = self.placed(Self::pick(i));
             let (a, d) = self.arrive((i / 2).min(5));
@@ -183,7 +225,10 @@ impl Ui {
                     let u = &KINDS[self.conv.kind].units[i];
                     (Act::Unit(i), u.sign, u.name, self.conv.unit[s] == i)
                 }
-                _ => (Act::Kind(i), KINDS[i].name, KINDS[i].hint, self.conv.kind == i),
+                _ => {
+                    let k = units::ORDER[i];
+                    (Act::Kind(k), KINDS[k].name, KINDS[k].hint, self.conv.kind == k)
+                }
             };
             if on {
                 c.rrect(x - 2.0, y - 2.0, w + 4.0, h + 4.0, 15.0, p.accent, 1.0);
@@ -191,7 +236,15 @@ impl Ui {
             let over = if self.hover == Some(act) { 0.1 } else { 0.0 };
             c.rrect(x, y, w, h, 13.0, mix(mix(p.panel, p.key, 0.85), p.glow, over), 1.0);
             c.text(title, x + 13.0, y + 22.0, 15.0, Medium, p.text, 1.0);
-            c.text(hint, x + 13.0, y + 39.0, 11.5, Regular, p.dim, 1.0);
+            let made = price.filter(|_| matches!(self.kind, Panel::Units(_))).and_then(|v| units::convert(units::SALE, self.conv.unit[0], i, v, None));
+            match made.map(|v| self.conv.show(units::nice(units::SALE, v))) {
+                Some(t) => {
+                    let t = format!("donne {t}");
+                    let size = 11.5 * ((w - 20.0) / c.measure(&t, 11.5, Regular)).min(1.0);
+                    c.text(&t, x + 13.0, y + 39.0, size, Regular, p.op_ink, 1.0);
+                }
+                None => c.text(hint, x + 13.0, y + 39.0, 11.5, Regular, p.dim, 1.0),
+            }
         }
         c.opacity = 1.0;
     }
@@ -230,11 +283,14 @@ impl Ui {
             let [x, y, w, h] = side(i);
             let y = y + dy;
             c.rrect(x, y, w, h, 11.0, mix(mix(p.key, p.key_op, 0.55), p.glow, glow(Act::Side(i))), 1.0);
-            let u = &KINDS[self.conv.kind].units[self.conv.unit[i]];
-            c.text(u.sign, x + 10.0, y + 20.0, 16.0, Medium, p.text, 1.0);
-            let size = 11.0 * ((w - 18.0) / c.measure(u.name, 11.0, Regular)).min(1.0);
-            c.text(u.name, x + 10.0, y + 36.0, size, Regular, p.dim, 1.0);
-            down(c, x + w - 14.0, y + 15.0);
+            let (sign, name) = self.conv.label(i);
+            c.text(sign, x + 10.0, y + 20.0, 16.0, Medium, p.text, 1.0);
+            let size = 11.0 * ((w - 18.0) / c.measure(&name, 11.0, Regular)).min(1.0);
+            c.text(&name, x + 10.0, y + 36.0, size, Regular, p.dim, 1.0);
+            // Le prix de départ n'a que deux sens : un clic l'inverse, sans liste.
+            if i == 1 || !units::is_price(self.conv.kind) {
+                down(c, x + w - 14.0, y + 15.0);
+            }
         }
 
         // Le nombre tapé, avec son curseur.

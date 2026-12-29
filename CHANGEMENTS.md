@@ -4,6 +4,18 @@ Toutes les notes de version sont ici. Calco, GitHub et Discord lisent ce fichier
 
 Pour ajouter une version, écris une partie `## Version X` en haut de la liste. Range chaque changement sous une de ces catégories : `### ✨ Nouveautés`, `### 🔧 Améliorations`, `### 🐛 Corrections de bugs`, `### ⚡ Performances`, `### 🎨 Interface`. Une ligne par changement : `- **Titre** : explication.`
 
+## Version 1.7.0
+
+### ✨ Nouveautés
+- **TVA** : clique sur les deux flèches, choisis TVA et tape un prix HT. Calco donne le prix TTC et le montant de la TVA. Un clic sur HT part du prix TTC.
+- **Taux tout prêts** : France, Corse, Antilles et Réunion, Belgique, Luxembourg et Suisse.
+- **Remise** : tape un prix, choisis le pourcentage. Chaque pourcentage montre déjà le prix obtenu. Un clic sur Avant retrouve le prix normal.
+- **Sélection** : passe la souris sur une partie du calcul, puis efface la ou remplace la. Double clic pour un nombre, Ctrl + A pour tout, Ctrl + X pour couper.
+
+### 🔧 Améliorations
+- **Choix mieux rangé** : Argent, TVA, Remise et Heures passent en premier dans la liste.
+- **Aide complétée** : elle explique la TVA et les remises. F1 l'ouvre.
+
 ## Version 1.6.0
 
 ### ✨ Nouveautés

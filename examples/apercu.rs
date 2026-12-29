@@ -91,6 +91,14 @@ fn main() {
         ui.act(Act::Clear);
         save("annuler", &mut ui);
         let mut ui = new();
+        keys(&mut ui, "125+348*2");
+        ui.act(Act::Left);
+        ui.act(Act::Left);
+        for _ in 0..3 {
+            ui.act(Act::Select(Step::Left));
+        }
+        save("selection", &mut ui);
+        let mut ui = new();
         ui.act(Act::Science);
         for c in ['s', '3', '0', ')', '+', 'g', '1', '0', '0'] {
             ui.act(Act::Ch(c));
@@ -130,6 +138,23 @@ fn main() {
         ui.act(Act::Help);
         ui.wheel(-14.0);
         save("aide-3", &mut ui);
+        let mut ui = new();
+        ui.act(Act::Convert);
+        ui.act(Act::Kind(10));
+        keys(&mut ui, "249,9");
+        save("tva", &mut ui);
+        ui.act(Act::Side(1));
+        save("tva-taux", &mut ui);
+        ui.act(Act::Return);
+        ui.act(Act::Swap);
+        save("ttc", &mut ui);
+        ui.act(Act::Kind(11));
+        ui.act(Act::Clear);
+        save("remise-vide", &mut ui);
+        keys(&mut ui, "79,9");
+        save("remise", &mut ui);
+        ui.act(Act::Side(1));
+        save("remise-taux", &mut ui);
         let mut ui = new();
         ui.pointer_move(156.0, 20.0);
         save("nom", &mut ui);

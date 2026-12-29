@@ -103,7 +103,7 @@ Write-Host 'Fonctions scientifiques : bonnes.'
 
 # Convertir : poids, puis argent avec les vrais taux de la Banque centrale européenne.
 Fleche $suppr; Touches 'c10'; Start-Sleep -Milliseconds 500
-Clic 60 61; Start-Sleep -Milliseconds 600; Photo $h "$Captures/types.png"; Clic 90 332; Start-Sleep -Milliseconds 500; Touches $copier; Voir '22,0462262' '10 kg en livres'
+Clic 60 61; Start-Sleep -Milliseconds 600; Photo $h "$Captures/types.png"; Clic 250 390; Start-Sleep -Milliseconds 500; Touches $copier; Voir '22,0462262' '10 kg en livres'
 Clic 308 61; Touches $copier; Voir '4,5359237' '10 livres en kg'
 Clic 60 108; Start-Sleep -Milliseconds 600; Photo $h "$Captures/unites.png"; Clic 90 274; Start-Sleep -Milliseconds 500; Touches $copier; Voir '0,00001' '10 mg en kg'
 Remove-ItemProperty $cle -Name Taux, TauxLe -ErrorAction SilentlyContinue
@@ -121,6 +121,27 @@ Touches $echap; Touches "250$copier"; Voir $euros '250 euros en dollars'; Start-
 Quitter; Lancer; Touches 'c'; Touches "250$copier"; Voir $euros '250 euros en dollars, après un redémarrage'
 Touches "$echap$echap"; Touches "2+2$copier"; Voir '4' 'retour à la calculatrice'
 Write-Host "Convertisseur : bon, 250 euros valent $euros dollars."
+
+# Sélectionner une partie du calcul, à la souris puis au clavier.
+[Mes]::Key($h, $suppr); Touches '7+88888'; Start-Sleep -Milliseconds 400
+[Mes]::Drag($h, 322, 125, -100, 0); Photo $h "$Captures/selection.png"; Touches "$([char]8)"; Start-Sleep -Milliseconds 300; Touches "$([char]26)$copier"; Voir '88895' 'Ctrl Z rend ce que la sélection a effacé'
+[Mes]::Double($h, 300, 125); Start-Sleep -Milliseconds 200; Touches $copier; Voir '88888' 'double clic sur un nombre'; Touches "5$copier"; Voir '12' 'taper sur la sélection'
+Touches "$([char]1)$copier"; Voir '7+5' 'Ctrl A'; Touches "$([char]24)"; Set-Clipboard 'x'; Touches $copier; Voir '0' 'Ctrl X efface tout'
+Touches '12+345'; [Mes]::Maj(0x25); [Mes]::Maj(0x25); Touches $copier; Voir '45' 'Maj et flèche gauche'; Touches "$([char]8)$copier"; Voir '15' 'effacer la sélection au clavier'
+Touches "`r"; Start-Sleep -Milliseconds 400; [Mes]::Double($h, 305, 135); Start-Sleep -Milliseconds 200; Touches "9$copier"; Voir '9' 'remplacer un résultat'; [Mes]::Key($h, $suppr)
+Write-Host 'Sélection : souris, double clic, clavier, couper, bon.'
+
+# TVA et remises, à la souris : les deux sens, un autre taux, et le choix gardé.
+Touches 'c'; Start-Sleep -Milliseconds 400; Clic 60 61; Start-Sleep -Milliseconds 600; Clic 250 274; Start-Sleep -Milliseconds 500
+Touches "249,9$copier"; Voir '299,88' 'TVA 20 %, depuis le HT'; Start-Sleep -Milliseconds 1700; Photo $h "$Captures/tva.png"
+Clic 60 108; Start-Sleep -Milliseconds 300; Touches $copier; Voir '208,25' 'TVA 20 %, depuis le TTC'
+Clic 60 167; Start-Sleep -Milliseconds 600; Photo $h "$Captures/tva-taux.png"; Clic 90 332; Start-Sleep -Milliseconds 500; Touches $copier; Voir '236,87' 'TVA 5,5 %, depuis le TTC'
+Quitter; Lancer; Touches 'c'; Touches "105,5$copier"; Voir '100' 'TVA après un redémarrage'
+Clic 60 61; Start-Sleep -Milliseconds 600; Clic 90 332; Start-Sleep -Milliseconds 500; [Mes]::Key($h, $suppr); Touches "2*40$copier"; Voir '64' 'remise de 20 %'
+Clic 60 167; Start-Sleep -Milliseconds 600; Photo $h "$Captures/remise-taux.png"; [Mes]::Key($h, 0x23); Start-Sleep -Milliseconds 700; Clic 250 547; Start-Sleep -Milliseconds 500; Touches $copier; Voir '8' 'remise de 90 %'
+Clic 308 61; Touches $copier; Voir '800' 'prix avant une remise de 90 %'
+Touches "$echap$echap"; Touches "2+2$copier"; Voir '4' 'retour à la calculatrice après une remise'
+Write-Host 'TVA et remises : bon.'
 
 # Aide et nom des boutons.
 Fleche $suppr; [Mes]::Move($h, 156, 23); Start-Sleep -Milliseconds 1200; Photo $h "$Captures/nom.png"
@@ -171,7 +192,7 @@ Regler 'Garder' 1; Lancer
 Write-Host 'Historique : reprise, fermeture, coupure, deux fenêtres, 60 calculs, fichier abîmé, interrupteur, bon.'
 
 # Calcul d'heures.
-Touches 'c'; Start-Sleep -Milliseconds 400; Clic 60 61; Start-Sleep -Milliseconds 600; Clic 250 506; Start-Sleep -Milliseconds 500; Photo $h "$Captures/heures-vide.png"
+Touches 'c'; Start-Sleep -Milliseconds 400; Clic 60 61; Start-Sleep -Milliseconds 600; Clic 250 332; Start-Sleep -Milliseconds 500; Photo $h "$Captures/heures-vide.png"
 Touches "2h45+1h30$copier"; Voir '4h15' 'heures au clavier'; Start-Sleep -Milliseconds 1700; Photo $h "$Captures/heures.png"
 Touches "`r"; Start-Sleep -Milliseconds 300; [Mes]::Key($h, $suppr)
 Clic $touche['1'][0] $touche['1'][1]; Clic $touche[','][0] $touche[','][1]; Clic $touche['3'][0] $touche['3'][1]; Clic $touche['0'][0] $touche['0'][1]; Touches "*3$copier"; Voir '4h30' 'heures à la souris, 1h30 × 3'

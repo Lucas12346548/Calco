@@ -55,6 +55,8 @@ public static class Mes {
     for (int i = 1; i <= 10; i++) { SetCursorPos(a + dx * i / 10, b + dy * i / 10); Thread.Sleep(25); } Thread.Sleep(80); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(150); }
   [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
   public static void Double(IntPtr h, double x, double y) { Move(h, x, y); Thread.Sleep(60); for (int i = 0; i < 2; i++) { mouse_event(2,0,0,0,UIntPtr.Zero); Thread.Sleep(20); mouse_event(4,0,0,0,UIntPtr.Zero); Thread.Sleep(60); } }
+  // Maj et une touche, comme au clavier.
+  public static void Maj(byte v) { keybd_event(0x10, 0, 0, UIntPtr.Zero); Thread.Sleep(30); keybd_event(v, 0, 1, UIntPtr.Zero); Thread.Sleep(30); keybd_event(v, 0, 3, UIntPtr.Zero); Thread.Sleep(30); keybd_event(0x10, 0, 2, UIntPtr.Zero); Thread.Sleep(120); }
   // Touche Windows et une flèche.
   public static void Win(byte v) { keybd_event(0x5B, 0, 1, UIntPtr.Zero); Thread.Sleep(60); keybd_event(v, 0, 1, UIntPtr.Zero); Thread.Sleep(60); keybd_event(v, 0, 3, UIntPtr.Zero); Thread.Sleep(60); keybd_event(0x5B, 0, 3, UIntPtr.Zero); Thread.Sleep(200); }
   // Formes, plein écran, clics et touches au hasard.

@@ -603,6 +603,8 @@ pub struct Editor {
     pub expr: Vec<char>,
     /// Place du curseur dans `expr`.
     pub cur: usize,
+    /// Autre bout de la sélection. Le premier est le curseur.
+    pub anchor: Option<usize>,
     /// Ce qui suit le curseur, mis de côté pendant une modification.
     tail: Vec<char>,
     pub ans: Val,
@@ -616,7 +618,7 @@ pub struct Editor {
 
 impl Default for Editor {
     fn default() -> Self {
-        Self { expr: Vec::with_capacity(MAX_LEN + 4), cur: 0, tail: Vec::new(), ans: Val::D(Decimal::ZERO), done: false, rad: false, hours: false }
+        Self { expr: Vec::with_capacity(MAX_LEN + 4), cur: 0, anchor: None, tail: Vec::new(), ans: Val::D(Decimal::ZERO), done: false, rad: false, hours: false }
     }
 }
 
@@ -630,6 +632,7 @@ impl Editor {
     }
     pub fn restore(&mut self, s: Snap) {
         (self.expr, self.cur, self.ans, self.done) = (s.expr, s.cur, s.ans, s.done);
+        self.anchor = None;
     }
     /// Le contenu a changé depuis cet état. La place du curseur ne compte pas.
     pub fn differs(&self, s: &Snap) -> bool {
@@ -652,6 +655,62 @@ impl Editor {
         self.expr.append(&mut self.tail);
         r
     }
+    /// Début et fin de ce qui est sélectionné.
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let a = self.anchor?.min(self.expr.len());
+        let b = self.cur.min(self.expr.len());
+        (a != b && !self.done).then_some((a.min(b), a.max(b)))
+    }
+    /// Efface la sélection. Renvoie faux si rien n'est sélectionné.
+    pub fn cut(&mut self) -> bool {
+        let Some((a, b)) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        self.anchor = None;
+        self.cur = b;
+        self.at_cursor(|e| {
+            e.expr.truncate(a);
+            // La parenthèse d'une fonction part avec elle.
+            if e.last().is_some_and(|c| func(c).is_some()) {
+                e.expr.pop();
+            }
+            // Une parenthèse fermante restée seule n'a plus de sens.
+            let mut open = balance(&e.expr);
+            e.tail.retain(|c| {
+                open += (*c == '(') as i32 - (*c == ')') as i32;
+                let alone = open < 0;
+                open = open.max(0);
+                !alone
+            });
+            e.mend(Some('×'));
+        });
+        true
+    }
+    /// Le nombre touché par le curseur, ou le signe qui le précède.
+    pub fn select_word(&mut self) {
+        let n = self.expr.len();
+        let i = if self.cur < n && (self.cur == 0 || in_number(self.expr[self.cur])) { self.cur } else { self.cur.saturating_sub(1) };
+        let (mut a, mut b) = (i, (i + 1).min(n));
+        if self.expr.get(i).is_some_and(|c| in_number(*c)) {
+            while a > 0 && in_number(self.expr[a - 1]) {
+                a -= 1;
+            }
+            while b < n && in_number(self.expr[b]) {
+                b += 1;
+            }
+        }
+        self.go(b);
+        self.anchor = Some(a);
+    }
+    /// Après « = », le résultat redevient des chiffres que l'on peut corriger.
+    pub fn open_result(&mut self) {
+        if std::mem::take(&mut self.done) && self.expr == [ANS] {
+            Self::spell(self.ans, self.hours, &mut self.expr, 0);
+            self.cur = self.expr.len();
+        }
+    }
+
     pub fn at_end(&self) -> bool {
         self.cur >= self.expr.len()
     }
@@ -671,7 +730,7 @@ impl Editor {
     }
     /// Efface ce qui suit le curseur.
     pub fn delete(&mut self) {
-        if !self.at_end() {
+        if !self.cut() && !self.at_end() {
             self.right();
             self.backspace();
         }
@@ -695,6 +754,7 @@ impl Editor {
     pub fn clear(&mut self) {
         self.expr.clear();
         self.cur = 0;
+        self.anchor = None;
         self.done = false;
     }
 
@@ -706,16 +766,24 @@ impl Editor {
             }
             self.done = false;
         }
+        // La frappe remplace la sélection. Une frappe refusée la laisse en place.
+        let before = self.selection().map(|_| (self.snap(), self.anchor));
+        self.cut();
         if self.expr.len() >= MAX_LEN {
             return false;
         }
-        self.at_cursor(|e| {
+        let ok = self.at_cursor(|e| {
             let ok = e.insert(c);
             if ok {
                 e.join(c);
             }
             ok
-        })
+        });
+        if let Some((s, anchor)) = before.filter(|_| !ok) {
+            self.restore(s);
+            self.anchor = anchor;
+        }
+        ok
     }
 
     fn insert(&mut self, c: char) -> bool {
@@ -813,6 +881,7 @@ impl Editor {
 
     /// Touche « ( ) » : ouvre ou ferme selon le contexte.
     pub fn paren(&mut self) {
+        self.cut();
         let before = &self.expr[..self.cur.min(self.expr.len())];
         let close = !self.done && balance(before) > 0 && balance(&self.expr) > 0 && before.last().is_some_and(|c| is_operand_end(*c));
         self.push(if close { ')' } else { '(' });
@@ -820,6 +889,7 @@ impl Editor {
 
     /// 1/x : met le nombre qui précède à la puissance −1.
     pub fn inverse(&mut self) {
+        self.anchor = None;
         if self.cur > 0 && is_operand_end(self.expr[self.cur - 1]) {
             "^−1".chars().for_each(|c| _ = self.push(c));
         }
@@ -836,6 +906,9 @@ impl Editor {
     }
 
     pub fn backspace(&mut self) {
+        if self.cut() {
+            return;
+        }
         self.done = false;
         self.at_cursor(|e| {
             if e.last() == Some(ANS) {
@@ -846,25 +919,30 @@ impl Editor {
             if gone == Some('(') && e.last().is_some_and(|c| func(c).is_some()) {
                 e.expr.pop();
             }
-            if e.tail.is_empty() && e.expr == ['−'] {
-                e.expr.clear();
-            }
-            // Un résultat collé à un nombre se lirait comme un seul nombre : il en devient un.
-            let digits = |c: Option<char>| c.is_some_and(|c| in_number(c) || c == ANS);
-            let (last, next) = (e.last(), e.tail.first().copied());
-            if digits(last) && digits(next) && (last == Some(ANS) || next == Some(ANS)) {
-                let i = e.expr.len() - 1;
-                let ok = (last != Some(ANS) || Self::spell(e.ans, e.hours, &mut e.expr, i)) && (next != Some(ANS) || Self::spell(e.ans, e.hours, &mut e.tail, 0));
-                if !ok {
-                    e.expr.extend(gone);
-                }
-            }
+            e.mend(gone);
         });
+    }
+    /// Après un effacement, recolle les deux côtés du curseur. `gone` revient s'ils ne peuvent pas se toucher.
+    fn mend(&mut self, gone: Option<char>) {
+        if self.tail.is_empty() && self.expr == ['−'] {
+            self.expr.clear();
+        }
+        // Un résultat collé à un nombre se lirait comme un seul nombre : il en devient un.
+        let digits = |c: Option<char>| c.is_some_and(|c| in_number(c) || c == ANS);
+        let (last, next) = (self.last(), self.tail.first().copied());
+        if digits(last) && digits(next) && (last == Some(ANS) || next == Some(ANS)) {
+            let i = self.expr.len() - 1;
+            let ok = (last != Some(ANS) || Self::spell(self.ans, self.hours, &mut self.expr, i)) && (next != Some(ANS) || Self::spell(self.ans, self.hours, &mut self.tail, 0));
+            if !ok {
+                self.expr.extend(gone);
+            }
+        }
     }
 
     /// Change le signe du nombre où se trouve le curseur.
     pub fn sign(&mut self) {
         self.done = false;
+        self.anchor = None;
         while self.expr.get(self.cur).is_some_and(|c| in_number(*c)) {
             self.cur += 1;
         }
@@ -939,6 +1017,7 @@ impl Editor {
         self.ans = v;
         self.expr.clear();
         self.expr.push(ANS);
+        self.anchor = None;
         self.cur = 1;
         self.done = true;
     }
@@ -949,6 +1028,7 @@ impl Editor {
             self.set_result(v);
             return;
         }
+        self.cut();
         self.ans = v;
         self.at_cursor(|e| {
             if e.after_operand() {
@@ -970,6 +1050,7 @@ impl Editor {
         if self.done && minus(t.get(first)) && digit(first + 1) {
             self.clear();
         }
+        self.cut();
         let mut i = 0;
         while i < t.len() {
             let c = t[i];
@@ -1310,7 +1391,7 @@ mod tests {
         let mut ed = Editor::default();
         for _ in 0..400_000 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            match (seed >> 33) % 43 {
+            match (seed >> 33) % 47 {
                 n @ 0..=9 => { ed.push((b'0' + n as u8) as char); }
                 n @ 10..=20 => { ed.push([',', '+', '−', '×', '÷', '^', '²', '%', 'π', '√', ')'][n as usize - 10]); }
                 21 => ed.paren(),
@@ -1326,12 +1407,57 @@ mod tests {
                 38 => ed.inverse(),
                 39 | 40 => { ed.push('h'); }
                 41 => { if seed >> 58 == 0 { ed.hours = !ed.hours } }
+                42 => ed.anchor = Some((seed >> 50) as usize % 40),
+                43 => ed.select_word(),
+                44 => { ed.cut(); }
+                45 => ed.open_result(),
                 _ => { if seed >> 60 == 0 { ed.clear() } }
             }
             ed.preview();
             assert!(ed.cur <= ed.expr.len() && ed.expr.len() < 200 && ed.tail.is_empty());
             let (t, at) = ed.text_at(ed.cur);
             assert!(t.is_char_boundary(at) && t == ed.text());
+            if let Some((a, b)) = ed.selection() {
+                let (a, b) = (ed.text_at(a).1, ed.text_at(b).1);
+                assert!(a <= b && t.is_char_boundary(a) && t.is_char_boundary(b));
+            }
         }
+    }
+
+    /// Sélection : effacer, remplacer, coller dessus, et choisir un nombre d'un double clic.
+    #[test]
+    fn selection() {
+        for (calc, a, b, key, want) in [
+            ("125+34×2", 1, 3, '<', "1+34×2"), ("125+34×2", 3, 1, '<', "1+34×2"), ("125+34×2", 3, 6, '<', "125×2"), ("125+34×2", 0, 8, '<', "0"),
+            ("125+34×2", 4, 6, '7', "125+7×2"), ("125+34×2", 3, 4, '−', "125−34×2"), ("125+34×2", 0, 3, 'π', "π+34×2"), ("125+34×2", 4, 8, ')', "125+34×2"),
+            ("12+3", 2, 4, 'D', "12"), ("s30)+1", 0, 4, '<', "+1"), ("1+(2+3)×4", 2, 7, '9', "1+9×4"), ("12+3", 0, 4, '5', "5"),
+        ] {
+            let mut ed = Editor::default();
+            calc.chars().for_each(|c| _ = ed.push(c));
+            ed.go(b);
+            ed.anchor = Some(a);
+            match key {
+                '<' => ed.backspace(),
+                'D' => ed.delete(),
+                c => _ = ed.push(c),
+            }
+            let t = if ed.expr.is_empty() { "0".into() } else { ed.text().replace(['\u{2009}', '\u{202f}', ' '], "") };
+            assert_eq!(t, want, "{calc} de {a} à {b}, {key}");
+            assert_eq!(ed.selection().is_some(), key == ')');
+        }
+        let mut ed = Editor::default();
+        "125+34×2".chars().for_each(|c| _ = ed.push(c));
+        for (cur, want) in [(0, (0, 3)), (2, (0, 3)), (3, (0, 3)), (4, (4, 6)), (6, (4, 6)), (7, (7, 8)), (8, (7, 8))] {
+            ed.go(cur);
+            ed.select_word();
+            assert_eq!(ed.selection(), Some(want), "curseur en {cur}");
+        }
+        ed.anchor = Some(0);
+        ed.paste("6+1");
+        assert_eq!(ed.text().replace(['\u{2009}', '\u{202f}', ' '], ""), "6+1");
+        // Le résultat s'ouvre chiffre par chiffre.
+        ed.equals().unwrap();
+        ed.open_result();
+        assert_eq!((ed.expr.as_slice(), ed.done), (&['7'][..], false));
     }
 }

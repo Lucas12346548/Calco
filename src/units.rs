@@ -27,8 +27,19 @@ pub const MONEY: usize = 0;
 const HEAT: usize = 3;
 /// Calcul d'heures. La première unité s'écrit « 4h15 », la valeur reste en heures.
 pub const HOURS: usize = 9;
+/// Prix hors taxe et taxe comprise, puis prix avant et après une remise. Ici, l'unité de gauche donne le sens
+/// (0 : on ajoute la TVA, ou on enlève la remise), et celle de droite le pourcentage.
+pub const VAT: usize = 10;
+pub const SALE: usize = 11;
+/// Ordre des cartes à l'écran : ce qui sert le plus en premier. Les numéros, gardés dans les réglages, ne bougent jamais.
+pub const ORDER: [usize; 12] = [MONEY, VAT, SALE, HOURS, 1, 2, 3, 4, 5, 6, 7, 8];
 
-pub static KINDS: [Kind; 10] = [
+/// Ce type calcule un prix avec un pourcentage.
+pub fn is_price(kind: usize) -> bool {
+    matches!(kind, VAT | SALE)
+}
+
+pub static KINDS: [Kind; 12] = [
     Kind { name: "Argent", hint: "euro, dollar, livre", start: (0, 1), units: &[
         u("€", "euro", "EUR"), u("$", "dollar américain", "USD"), u("£", "livre sterling", "GBP"), u("CHF", "franc suisse", "CHF"),
         u("C$", "dollar canadien", "CAD"), u("¥", "yen", "JPY"), u("A$", "dollar australien", "AUD"), u("CNY", "yuan", "CNY"),
@@ -67,6 +78,14 @@ pub static KINDS: [Kind; 10] = [
     ] },
     Kind { name: "Heures", hint: "2h45 + 1h30", start: (0, 0), units: &[
         u("h min", "heures et minutes", "3600"), u("h", "heures à virgule", "3600"), u("min", "minutes", "60"), u("s", "secondes", "1"),
+    ] },
+    Kind { name: "TVA", hint: "HT, TTC", start: (0, 0), units: &[
+        u("20 %", "France, normal", "20"), u("10 %", "France, réduit", "10"), u("5,5 %", "France, réduit", "5.5"), u("2,1 %", "France, particulier", "2.1"), u("13 %", "Corse, carburants", "13"), u("8,5 %", "Antilles, Réunion", "8.5"), 
+        u("21 %", "Belgique, normal", "21"), u("12 %", "Belgique, réduit", "12"), u("6 %", "Belgique, réduit", "6"), u("17 %", "Luxembourg, normal", "17"), u("14 %", "Luxembourg, réduit", "14"), u("8 %", "Luxembourg, réduit", "8"), u("3 %", "Luxembourg, réduit", "3"), u("8,1 %", "Suisse, normal", "8.1"), u("3,8 %", "Suisse, hôtels", "3.8"), u("2,6 %", "Suisse, réduit", "2.6"),
+    ] },
+    Kind { name: "Remise", hint: "soldes, promotions", start: (0, 3), units: &[
+        u("−5 %", "remise de 5 %", "5"), u("−10 %", "remise de 10 %", "10"), u("−15 %", "remise de 15 %", "15"), u("−20 %", "remise de 20 %", "20"), u("−25 %", "remise de 25 %", "25"), u("−30 %", "remise de 30 %", "30"), u("−33 %", "remise de 33 %", "33"), u("−35 %", "remise de 35 %", "35"), u("−40 %", "remise de 40 %", "40"), 
+        u("−45 %", "remise de 45 %", "45"), u("−50 %", "remise de 50 %", "50"), u("−55 %", "remise de 55 %", "55"), u("−60 %", "remise de 60 %", "60"), u("−65 %", "remise de 65 %", "65"), u("−70 %", "remise de 70 %", "70"), u("−75 %", "remise de 75 %", "75"), u("−80 %", "remise de 80 %", "80"), u("−90 %", "remise de 90 %", "90"),
     ] },
 ];
 
@@ -124,6 +143,11 @@ impl Rates {
 /// Convertit `v`. Rien si le taux manque ou si le nombre est trop grand.
 pub fn convert(kind: usize, from: usize, to: usize, v: Val, rates: Option<&Rates>) -> Option<Val> {
     let units = KINDS.get(kind)?.units;
+    if is_price(kind) {
+        let part = Decimal::from_str(units.get(to)?.size).ok()? / Decimal::ONE_HUNDRED;
+        let k = Val::D(if kind == VAT { Decimal::ONE + part } else { Decimal::ONE - part });
+        return if from == 0 { mul(v, k) } else { div(v, k) }.ok();
+    }
     let (a, b) = (units.get(from)?.size, units.get(to)?.size);
     if from == to {
         return Some(v);
@@ -160,9 +184,11 @@ pub fn nice(kind: usize, v: Val) -> Val {
             None => return v,
         },
     };
-    let big = d.abs() >= Decimal::from(if kind == MONEY { 1 } else { 10_000_000 });
+    let cents = kind == MONEY || is_price(kind);
+    // Un prix se lit au centime, même sous 1.
+    let big = d.abs() >= if is_price(kind) { Decimal::new(1, 2) } else { Decimal::from(if cents { 1 } else { 10_000_000 }) };
     let half = RoundingStrategy::MidpointAwayFromZero;
-    let r = if big { Some(d.round_dp_with_strategy(2, half)) } else { d.round_sf_with_strategy(if kind == MONEY { 3 } else { 9 }, half) };
+    let r = if big { Some(d.round_dp_with_strategy(2, half)) } else { d.round_sf_with_strategy(if cents { 3 } else { 9 }, half) };
     r.map_or(v, |d| Val::D(d.normalize()))
 }
 
@@ -196,7 +222,7 @@ mod tests {
         }
         // Aller et retour redonne le nombre de départ, pour chaque paire.
         let rates = Rates::read("2026-12-28 USD=1.0677 GBP=0.83538 CHF=0.9237 CAD=1.5321 JPY=173.58 AUD=1.6424 CNY=7.1355 PLN=4.4430 TRY=55.1446 SEK=11.2335 BRL=6.0621");
-        for (k, kind) in KINDS.iter().enumerate() {
+        for (k, kind) in KINDS.iter().enumerate().filter(|(k, _)| !is_price(*k)) {
             assert!(kind.start.0 < kind.units.len() && kind.start.1 < kind.units.len());
             for a in 0..kind.units.len() {
                 for b in 0..kind.units.len() {
@@ -207,6 +233,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Chaque taux, dans les deux sens, au centime. Et chaque carte de l'écran existe une seule fois.
+    #[test]
+    fn prix() {
+        let at = |k: usize, sign: &str| KINDS[k].units.iter().position(|u| u.sign == sign).unwrap();
+        for (k, way, rate, v, r) in [
+            (VAT, 0, "20 %", "100", "120"), (VAT, 1, "20 %", "120", "100"), (VAT, 0, "5,5 %", "19.99", "21,09"), (VAT, 1, "10 %", "15", "13,64"),
+            (VAT, 0, "2,1 %", "3", "3,06"), (VAT, 1, "21 %", "121", "100"), (VAT, 0, "8,1 %", "50", "54,05"), (VAT, 0, "20 %", "0.5", "0,6"),
+            (SALE, 0, "−20 %", "80", "64"), (SALE, 1, "−20 %", "64", "80"), (SALE, 0, "−33 %", "59.99", "40,19"), (SALE, 0, "−90 %", "100", "10"), (SALE, 1, "−50 %", "24.5", "49"),
+            (VAT, 0, "20 %", "0", "0"), (VAT, 0, "20 %", "-10", "−12"),
+        ] {
+            let v = Val::D(Decimal::from_str(v).unwrap());
+            assert_eq!(plain(nice(k, convert(k, way, at(k, rate), v, None).unwrap())), r, "{rate} de {} dans le sens {way}", v.f());
+        }
+        for k in [VAT, SALE] {
+            for (i, u) in KINDS[k].units.iter().enumerate() {
+                let n = u.sign.trim_start_matches('−').trim_end_matches(" %").replace(',', ".");
+                assert_eq!(n, u.size);
+                let v = Val::D(Decimal::new(12345, 2));
+                let back = convert(k, 1, i, convert(k, 0, i, v, None).unwrap(), None).unwrap();
+                assert!((back.f() - 123.45).abs() < 1e-9);
+            }
+        }
+        let mut all = ORDER;
+        all.sort();
+        assert!(all.iter().enumerate().all(|(i, k)| i == *k) && all.len() == KINDS.len());
     }
 
     #[test]

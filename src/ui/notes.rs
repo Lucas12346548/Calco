@@ -28,15 +28,16 @@ pub(super) struct Sheet {
 }
 
 /// Mode d'emploi, dans les paramètres. Un bouton, un titre, une explication. Sans explication, c'est un titre de partie.
-const HELP: [(Option<Act>, &str, &str); 40] = [
+const HELP: [(Option<Act>, &str, &str); 46] = [
     (None, "Les boutons du haut", ""),
     (Some(Act::History), "Historique", "Tes 50 derniers calculs, même après une fermeture. Clique sur une ligne pour reprendre son résultat. Effacer les supprime tous."),
     (Some(Act::Themes), "Thèmes", "Change les couleurs."),
     (Some(Act::Pin), "Épingle", "Garde Calco au dessus des autres fenêtres."),
     (Some(Act::Settings), "Paramètres", "Les réglages, les mises à jour et cette aide."),
-    (Some(Act::Convert), "Convertir", "Argent, longueurs, poids, températures et plus. Clique encore pour revenir à la calculatrice."),
+    (Some(Act::Convert), "Convertir", "Argent, TVA, remises, heures, longueurs, poids et plus. Clique encore pour revenir à la calculatrice."),
     (None, "Calculer", ""),
     (None, "Corriger une erreur", "Clique sur le chiffre à changer, ou utilise les flèches gauche et droite. Tape pour ajouter, Retour arrière pour effacer."),
+    (None, "Effacer une partie", "Garde le clic et passe la souris sur les chiffres, puis appuie sur Retour arrière. Si tu tapes, la sélection est remplacée. Un double clic prend un nombre, Ctrl + A prend tout."),
     (None, "Revenir en arrière", "Ctrl + Z annule, Ctrl + Y rétablit. Après la touche C, clique sur Annuler."),
     (None, "Modifier après le signe égal", "Clique sur le petit calcul au dessus du résultat, ou appuie sur la flèche gauche."),
     (None, "Copier", "Clique sur le résultat, ou Ctrl + C. Ctrl + V colle un calcul."),
@@ -45,6 +46,11 @@ const HELP: [(Option<Act>, &str, &str); 40] = [
     (None, "Trois étapes", "Choisis le type en haut à gauche, tape ton nombre, choisis les unités à gauche des nombres. Le résultat arrive tout seul."),
     (None, "Inverser", "Les deux flèches en haut à droite échangent les unités."),
     (None, "Argent", "Les taux viennent de la Banque centrale européenne. Ils changent une fois par jour ouvré. Sans Internet, Calco garde les derniers et montre leur date."),
+    (None, "TVA et remises", ""),
+    (None, "Ouvrir", "Clique sur les deux flèches en haut, puis choisis TVA ou Remise."),
+    (None, "Prix avec ou sans TVA", "Tape le prix HT, le prix TTC arrive en bas. Pour partir du TTC, clique sur HT. Le montant de la TVA est écrit en haut."),
+    (None, "Prix en solde", "Dans Remise, tape le prix et choisis le pourcentage en bas : 80 avec 20 % de remise donne 64. Clique sur Avant pour retrouver le prix normal."),
+    (None, "Un autre pourcentage", "Dans la calculatrice, tape 80 − 37 % pour une remise, ou 80 + 7 % pour une taxe."),
     (None, "Calculer des heures", ""),
     (None, "Ouvrir", "Clique sur les deux flèches en haut, puis choisis Heures."),
     (None, "Taper 2h45", "Tape 2, puis la touche h, puis 45. La touche h prend la place de la virgule. Au clavier, H marche aussi."),
@@ -67,7 +73,7 @@ const HELP: [(Option<Act>, &str, &str); 40] = [
     (None, "Déplacer", "Tire le haut de la fenêtre. Calco se rouvre au même endroit, à la même taille."),
     (None, "Au clavier", ""),
     (None, "Ouvrir", "C convertir, F fonctions, H historique, T thèmes, S paramètres, F1 aide."),
-    (None, "Taper", "R racine, P pi, ^ puissance, ! factorielle, F9 change le signe."),
+    (None, "Taper", "R racine, P pi, ^ puissance, ! factorielle, F9 change le signe. Maj et une flèche sélectionnent, Ctrl + X coupe."),
     (None, "Fermer", "Échap ferme ce qui est ouvert, puis efface le calcul."),
 ];
 
