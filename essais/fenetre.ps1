@@ -1,7 +1,7 @@
 ﻿# La fenêtre de Calco sur un vrai Windows : toutes les formes, plein écran, moitié d'écran, définitions d'écran, mémoire de la place.
 param([string]$Captures = 'captures')
 . "$PSScriptRoot/depart.ps1"
-Regler 'NotesVues' $numero; Regler 'Auto' 0; Regler 'Animations' 1
+New-Item -Force $cle | Out-Null; Regler 'NotesVues' $numero; Regler 'Auto' 0; Regler 'Animations' 1
 foreach ($n in 'X', 'Y', 'Largeur', 'Hauteur', 'Plein', 'Taille') { Remove-ItemProperty $cle $n -ErrorAction SilentlyContinue }
 $suppr = 0x2E; $copier = "$([char]3)"
 function Nombres { (Cadre $h).Split(' ') | ForEach-Object { [int]$_ } }

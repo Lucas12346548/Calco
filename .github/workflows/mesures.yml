@@ -20,11 +20,11 @@ jobs:
           Copy-Item target-essai/release/calco-maj.exe essai/Calco-maj.exe
           Get-Content dist/calco-update.txt
       - shell: pwsh
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
         timeout-minutes: 8
         run: ./essais/windows.ps1
       - shell: pwsh
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
         timeout-minutes: 18
         run: ./essais/fonctions.ps1
       - shell: pwsh
@@ -32,7 +32,7 @@ jobs:
         timeout-minutes: 14
         run: ./essais/fenetre.ps1
       - shell: pwsh
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
         timeout-minutes: 9
         run: ./essais/installateur.ps1
       - name: Captures, en texte dans le journal
