@@ -1,4 +1,3 @@
-# Essaie tout et mesure le processeur et la mémoire sur les branches de travail. Ne publie rien.
 name: Mesures
 on:
   push:
@@ -6,40 +5,39 @@ on:
 permissions:
   contents: read
 jobs:
-  essais:
+  reelle:
     runs-on: windows-latest
-    timeout-minutes: 65
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true; $ErrorActionPreference = 'Stop'
-          ./compiler.ps1
-          cargo build --release --locked --features e2e --bin calco-maj --target-dir target-essai
-          New-Item -ItemType Directory essai | Out-Null
-          Copy-Item target-essai/release/calco-maj.exe essai/Calco-maj.exe
-          Get-Content dist/calco-update.txt
-      - shell: pwsh
-        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
-        timeout-minutes: 8
-        run: ./essais/windows.ps1
-      - shell: pwsh
-        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
-        timeout-minutes: 18
-        run: ./essais/fonctions.ps1
-      - shell: pwsh
-        if: always()
-        timeout-minutes: 14
-        run: ./essais/fenetre.ps1
-      - shell: pwsh
-        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
-        timeout-minutes: 9
-        run: ./essais/installateur.ps1
-      - name: Captures, en texte dans le journal
-        shell: pwsh
-        if: always()
-        run: |
-          foreach ($f in Get-ChildItem captures/*.png, maj-trouvee.png -ErrorAction SilentlyContinue) {
-            $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = 0
-            for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $($f.Name) $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ }
-          }
+          $ErrorActionPreference = 'Stop'
+          . ./essais/outils.ps1; [Mes]::Animations()
+          $dossier = "$env:LOCALAPPDATA\Programs\Calco"
+          Invoke-WebRequest https://github.com/Lucas12346548/Calco/releases/download/v1.6.0/Calco-1.6.0-Installateur.exe -OutFile a.exe
+          Start-Process ./a.exe '/S' -Wait
+          New-Item -Force 'HKCU:\Software\Calco' | Out-Null
+          New-ItemProperty -Force 'HKCU:\Software\Calco' -Name Theme -PropertyType DWord -Value 3 | Out-Null
+          Start-Process "$dossier\Calco.exe"
+          Attendre 'version trouvée' 60 { (Get-ItemProperty 'HKCU:\Software\Calco').Disponible -eq 1007000 }
+          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); [Mes]::Keys($h, "$([char]27)", 60); Start-Sleep 1; [Mes]::Keys($h, "6*7`r", 60); Start-Sleep 1; Photo $h "$PWD/avant.png"
+          Write-Host "VRAI version avant : $((Get-Item "$dossier\Calco.exe").VersionInfo.ProductVersion)"
+          $s = [Diagnostics.Stopwatch]::StartNew()
+          [Mes]::Click($h, 187, 23)
+          Attendre 'mise à jour' 90 { (Get-Item "$dossier\Calco.exe" -ErrorAction SilentlyContinue).VersionInfo.ProductVersion -eq '1.7.0' }
+          Attendre 'réouverture' 30 { $n = Fenetre 'CalcoWindow'; $n -ne [IntPtr]::Zero -and $n -ne $h }
+          Write-Host "VRAI mise à jour en un clic finie en $([int]$s.ElapsedMilliseconds) ms, thème $((Get-ItemProperty 'HKCU:\Software\Calco').Theme)"
+          Write-Host "VRAI fichiers : $((Get-ChildItem $dossier).Name -join ' ')"
+          Attendre 'notes' 10 { [Mes]::Title((Fenetre 'CalcoWindow')) -eq 'Calco 1.7.0 : quoi de neuf' }
+          Write-Host 'VRAI notes de version affichées'
+          Start-Sleep 2; $h = Fenetre 'CalcoWindow'; [void][Mes]::SetForegroundWindow($h); Photo $h "$PWD/notes.png"
+          $e = "$([char]27)"; [Mes]::Keys($h, $e, 30); Start-Sleep 1
+          [Mes]::Keys($h, 'h', 60); Start-Sleep 1; Photo $h "$PWD/apres.png"; [Mes]::Keys($h, $e, 60)
+          Write-Host "VRAI historique : $(Get-Content "$env:LOCALAPPDATA\Calco\historique.txt" -Encoding utf8)"
+          [Mes]::Keys($h, "2+3`r", 60); [Mes]::Drag($h, 220, 22, -120, -30); [Mes]::Drag($h, 332, 572, 30, 50); Start-Sleep 1; $c = Cadre $h
+          Get-Process Calco | ForEach-Object { [void]$_.CloseMainWindow(); [void]$_.WaitForExit(5000) }
+          Start-Process "$dossier\Calco.exe"; Start-Sleep 4
+          $h = Fenetre 'CalcoWindow'; if ((Cadre $h) -ne $c) { throw "place $(Cadre $h) au lieu de $c" }; Write-Host "VRAI même place et même taille : $c"; if ((Get-Content "$env:LOCALAPPDATA\Calco\historique.txt").Count -ne 2) { throw 'historique' }
+          Write-Host "VRAI relance, titre : $([Mes]::Title((Fenetre 'CalcoWindow')))"
+          foreach ($f in 'avant.png', 'notes.png', 'apres.png') { $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$PWD/$f")); $n = 0; for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $f $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ } }
