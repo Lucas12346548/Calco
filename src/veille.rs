@@ -19,9 +19,9 @@ const VALUE: &str = "Calco";
 /// Lance la veille au lieu de la calculatrice.
 pub const WORD: &str = "/VEILLE";
 pub const CLASS: &str = "CalcoVeille";
-/// Une application récente met un instant à remplir sa fenêtre : on regarde de nouveau.
+/// Une application récente met un instant à remplir sa fenêtre : on regarde de nouveau, dix secondes au plus.
 const AGAIN: usize = 1;
-const TRIES: u32 = 100;
+const TRIES: u32 = 600;
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()

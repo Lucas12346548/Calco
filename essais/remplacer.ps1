@@ -51,7 +51,10 @@ if (Test-Path C:\Windows\System32\win32calc.exe) {
 # Coupé au départ : Windows garde sa calculatrice.
 if ((Depart) -or (Veille) -ne [IntPtr]::Zero) { throw 'le remplacement est actif sans avoir été demandé' }
 Start-Process calc.exe; $t = [Cal]::Suivre(6000); if ($t[0] -ge 0 -or [Cal]::Vue() -eq [IntPtr]::Zero) { throw "coupé, la calculatrice de Windows ne s'ouvre pas : $t" }
-$deja = [Cal]::Vue()
+Nettoyer
+# La touche du clavier ouvre quelque chose sur ce Windows ? Sinon, rien à remplacer.
+[Mes]::Tap(0xB7); [void][Cal]::Suivre(6000); if ([Cal]::Vue() -eq [IntPtr]::Zero) { Write-Host "Touche du clavier : elle n'ouvre rien sur ce Windows, même sans Calco."; $facons.Remove('touche du clavier') }; Nettoyer
+Start-Process calc.exe; Start-Sleep 5; $deja = [Cal]::Vue()
 
 # Actif depuis les paramètres. Celle qui est déjà ouverte reste ouverte.
 Lancer; Bouton; Photo $h "$Captures/remplacer.png"
@@ -75,7 +78,7 @@ foreach ($nom in $facons.Keys) {
 # Cinq fois de suite, vite.
 foreach ($i in 1..5) { Start-Process calc.exe; Start-Sleep -Milliseconds 250 }; Start-Sleep 5
 if ((Calcos) -ne 1 -or [Cal]::Vue() -ne [IntPtr]::Zero) { throw "cinq ouvertures : $(Calcos) Calco, calculatrice $([Cal]::Vue())" }
-Fermer; foreach ($i in 1..5) { Start-Process calc.exe; $t = [Cal]::Suivre(12000); if ($t[0] -lt 0) { throw "ouverture $i : Calco ne vient pas" }; Fermer }
+Fermer; Start-Sleep 2; foreach ($i in 1..5) { Start-Process calc.exe; $t = [Cal]::Suivre(12000); if ($t[0] -lt 0) { throw "ouverture $i : Calco ne vient pas, devant $([Cal]::Devant()), calculatrice $([Cal]::Vue()), programmes $((Get-Process *Calc*).Name)" }; Fermer }
 # Les autres programmes ne sont jamais touchés.
 $n = Start-Process notepad -PassThru; Start-Process 'ms-settings:' -ErrorAction SilentlyContinue; Start-Sleep 5; if ($n.HasExited -or (Fenetre 'CalcoWindow') -ne [IntPtr]::Zero) { throw 'un autre programme a été pris pour une calculatrice' }; $n.Kill(); Get-Process SystemSettings -ErrorAction SilentlyContinue | Stop-Process -Force
 $v.Refresh(); $c0 = $v.TotalProcessorTime; Start-Sleep 10; $v.Refresh(); Write-Host "Veille au repos : $(($v.TotalProcessorTime - $c0).TotalMilliseconds) ms de processeur en 10 s, RAM $(Ram $v.Id) Mo."
