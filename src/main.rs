@@ -33,6 +33,7 @@ mod win {
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Memory::*;
     use windows_sys::Win32::System::Registry::*;
+    use windows_sys::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
     use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
     use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -245,13 +246,14 @@ mod win {
             let inst = GetModuleHandleW(null());
             let class = wide("CalcoWindow");
             // Touche Calculatrice du clavier : un Calco déjà ouvert passe devant.
-            if std::env::args().any(|a| a == touche::WORD) {
+            let touched = std::env::args().any(|a| a == touche::WORD);
+            if touched {
                 let open = FindWindowW(class.as_ptr(), null());
                 if !open.is_null() {
                     if IsIconic(open) != 0 {
                         ShowWindow(open, SW_RESTORE);
                     }
-                    SetForegroundWindow(open);
+                    come_first(open);
                     return;
                 }
             }
@@ -365,7 +367,7 @@ mod win {
             APP.with(|a| *a.borrow_mut() = Some(app));
             update_title(hwnd);
             ShowWindow(hwnd, if reg_get("Plein", 0) == 1 && shift == 0 { SW_SHOWMAXIMIZED } else { SW_SHOW });
-            SetForegroundWindow(hwnd);
+            if touched { come_first(hwnd) } else { _ = SetForegroundWindow(hwnd) }
             // Lance l'animation d'ouverture.
             with(|a| a.wake(hwnd));
             if updates && auto {
@@ -376,6 +378,28 @@ mod win {
             while GetMessageW(&mut m, null_mut(), 0, 0) > 0 {
                 TranslateMessage(&m);
                 DispatchMessageW(&m);
+            }
+        }
+    }
+
+    /// Passe devant. Windows le refuse à un programme que la personne n'a pas ouvert elle même, comme ici quand Calco
+    /// remplace une calculatrice qu'elle vient de demander : Calco se joint alors un instant à la fenêtre de devant.
+    unsafe fn come_first(hwnd: HWND) {
+        unsafe {
+            for _ in 0..20 {
+                if SetForegroundWindow(hwnd) != 0 && GetForegroundWindow() == hwnd {
+                    return;
+                }
+                let (me, other) = (GetCurrentThreadId(), GetWindowThreadProcessId(GetForegroundWindow(), null_mut()));
+                if other != 0 && other != me && AttachThreadInput(me, other, 1) != 0 {
+                    BringWindowToTop(hwnd);
+                    SetForegroundWindow(hwnd);
+                    AttachThreadInput(me, other, 0);
+                }
+                if GetForegroundWindow() == hwnd {
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(15));
             }
         }
     }

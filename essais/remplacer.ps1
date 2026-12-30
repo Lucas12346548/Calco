@@ -34,8 +34,11 @@ Write-Host "Windows : $((Get-CimInstance Win32_OperatingSystem).Caption) $([Envi
 if ([Mes]::GetShellWindow() -eq [IntPtr]::Zero) { Start-Process explorer; Start-Sleep 8 }
 if ((Get-CimInstance Win32_OperatingSystem).Caption -match '2025') { winget install 9WZDNCRFHVN5 --source msstore --accept-package-agreements --accept-source-agreements --silent --disable-interactivity | Out-Null }
 
+# Cette fenêtre de premier démarrage couvre l'écran sur Windows 11.
+Get-Process wwahost -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 1
+
 # Chaque façon d'ouvrir une calculatrice qui marche sur ce Windows.
-$recente = Get-AppxPackage *WindowsCalculator* | Select-Object -First 1
+$recente = powershell -NoProfile -Command 'Get-AppxPackage *WindowsCalculator* | Select-Object -First 1 PackageFullName, PackageFamilyName | ConvertTo-Json' | ConvertFrom-Json
 $facons = [ordered]@{ 'calc.exe' = { Start-Process calc.exe }; 'calculator:' = { Start-Process 'calculator:' }; 'touche du clavier' = { [Mes]::Tap(0xB7) } }
 if ($recente) { Write-Host "Récente : $($recente.PackageFullName)"; $facons['menu Démarrer'] = { Start-Process explorer.exe "shell:AppsFolder\$($recente.PackageFamilyName)!App" } }
 if (Test-Path C:\Windows\System32\win32calc.exe) {
@@ -52,6 +55,7 @@ $deja = [Cal]::Vue()
 
 # Actif depuis les paramètres. Celle qui est déjà ouverte reste ouverte.
 Lancer; Bouton; Photo $h "$Captures/remplacer.png"
+if ((Depart) -ne "`"$exe`" /VEILLE") { Write-Host "devant : $([Cal]::Devant()), Calco $(Cadre $h), écran $([Windows.Forms.Screen]::PrimaryScreen.Bounds)" }
 if ((Depart) -ne "`"$exe`" /VEILLE") { throw "départ avec Windows : $(Depart)" }
 Attendre 'veille' 5 { (Veille) -ne [IntPtr]::Zero }
 [void][Mes]::SetForegroundWindow($deja); Start-Sleep 2; if ([Cal]::Vue() -ne $deja) { throw 'une calculatrice déjà ouverte a été fermée' }
