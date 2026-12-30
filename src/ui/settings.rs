@@ -14,7 +14,8 @@ const HELP_Y: f32 = 2.0;
 const LOOK_Y: f32 = HELP_Y + ROW + 36.0;
 const USE_Y: f32 = LOOK_Y + 4.0 * ROW + 36.0;
 const KEY_Y: f32 = USE_Y + ROW;
-const UPD_Y: f32 = KEY_Y + ROW + 36.0;
+const REP_Y: f32 = KEY_Y + ROW;
+const UPD_Y: f32 = REP_Y + ROW + 36.0;
 const INFO_Y: f32 = UPD_Y + ROW + 6.0;
 const CHECK_Y: f32 = INFO_Y + 3.0 * 27.0 + 6.0;
 const CHECK_H: f32 = 38.0;
@@ -25,12 +26,12 @@ const GAP: f32 = 8.0;
 /// Début des boutons de taille.
 const SIZE_X: f32 = CARD_X + CARD_W - 10.0 - 112.0;
 
-type Rows = [Option<(Act, [f32; 4])>; 13];
+type Rows = [Option<(Act, [f32; 4])>; 14];
 
 pub(super) struct Settings {
-    hover: [f32; 12],
+    hover: [f32; 13],
     /// Position des interrupteurs.
-    on: [f32; 5],
+    on: [f32; 6],
 }
 
 fn slot(a: Option<Act>) -> Option<usize> {
@@ -47,16 +48,17 @@ fn slot(a: Option<Act>) -> Option<usize> {
         Act::Keep => 9,
         Act::Smaller => 10,
         Act::Larger => 11,
+        Act::Replace => 12,
         _ => return None,
     })
 }
 
 impl Settings {
     pub fn new(p: &Prefs) -> Self {
-        Self { hover: [0.0; 12], on: Self::switches(p) }
+        Self { hover: [0.0; 13], on: Self::switches(p) }
     }
-    fn switches(p: &Prefs) -> [f32; 5] {
-        [p.follow, p.animations, p.auto, p.calc_key, p.keep].map(|b| b as u8 as f32)
+    fn switches(p: &Prefs) -> [f32; 6] {
+        [p.follow, p.animations, p.auto, p.calc_key, p.keep, p.replace].map(|b| b as u8 as f32)
     }
     pub fn tick(&mut self, hover: Option<Act>, p: &Prefs, dt: f32) -> bool {
         let over = slot(hover);
@@ -78,19 +80,20 @@ impl Ui {
         rows[6] = Some((Act::Notes, [CARD_X, end + GAP, CARD_W, ROW]));
         (rows, end, end + GAP + ROW + 4.0)
     }
-    /// La version sans installation n'a pas la ligne de la touche Calculatrice.
+    /// La version sans installation n'a ni la touche Calculatrice, ni le remplacement.
     fn updates_y(&self) -> f32 {
-        if self.can_update { UPD_Y } else { UPD_Y - ROW }
+        if self.can_update { UPD_Y } else { UPD_Y - 2.0 * ROW }
     }
     fn update_rows(&self) -> (Rows, f32) {
         let row = |a, y| Some((a, [CARD_X, y, CARD_W, ROW]));
         // Moins, pour cent, plus.
         let size = |a, x: f32, w: f32| Some((a, [SIZE_X + x, LOOK_Y + 3.0 * ROW + 8.0, w, 32.0]));
-        let mut rows = [row(Act::Themes, LOOK_Y), row(Act::Follow, LOOK_Y + ROW), row(Act::Animations, LOOK_Y + 2.0 * ROW), None, None, None, None, row(Act::Help, HELP_Y), None, row(Act::Keep, USE_Y), size(Act::Smaller, 0.0, 32.0), size(Act::Larger, 80.0, 32.0), size(Act::NormalSize, 32.0, 48.0)];
+        let mut rows = [row(Act::Themes, LOOK_Y), row(Act::Follow, LOOK_Y + ROW), row(Act::Animations, LOOK_Y + 2.0 * ROW), None, None, None, None, row(Act::Help, HELP_Y), None, row(Act::Keep, USE_Y), size(Act::Smaller, 0.0, 32.0), size(Act::Larger, 80.0, 32.0), size(Act::NormalSize, 32.0, 48.0), None];
         if !self.can_update {
             return (rows, self.updates_y() + 90.0);
         }
         rows[8] = row(Act::CalcKey, KEY_Y);
+        rows[13] = row(Act::Replace, REP_Y);
         rows[3] = row(Act::Auto, UPD_Y);
         rows[4] = Some((Act::Check, [CARD_X + IN, CHECK_Y, CARD_W - 2.0 * IN, CHECK_H]));
         let Some(n) = &self.news else { return (rows, NEWS_Y) };
@@ -163,7 +166,7 @@ impl Ui {
             c.opacity = a;
             let y = y0 + d;
             c.text("Utilisation", CARD_X + 8.0, y + USE_Y - 10.0, 12.5, Medium, p.dim, 1.0);
-            c.rrect(CARD_X, y + USE_Y, CARD_W, if self.can_update { 2.0 * ROW } else { ROW }, 14.0, card, 1.0);
+            c.rrect(CARD_X, y + USE_Y, CARD_W, if self.can_update { 3.0 * ROW } else { ROW }, 14.0, card, 1.0);
             self.row_glow(c, p, y + USE_Y, s.hover[9]);
             Self::two_lines(c, p, x, y + USE_Y, "Garder l'historique", if self.prefs.keep { "Il revient quand tu rouvres Calco" } else { "Il s'efface quand tu fermes Calco" });
             Self::draw_switch(c, p, right, y + USE_Y + ROW / 2.0, s.on[4]);
@@ -172,10 +175,15 @@ impl Ui {
             let (a, d) = self.arrive(2);
             c.opacity = a;
             let y = y0 + d;
-            c.rrect(x, y + KEY_Y - 0.5, CARD_W - 2.0 * IN, 1.0, 0.0, p.dim, 0.18);
-            self.row_glow(c, p, y + KEY_Y, s.hover[8]);
-            Self::two_lines(c, p, x, y + KEY_Y, "Touche Calculatrice", "Ouvre Calco, pas celle de Windows");
-            Self::draw_switch(c, p, right, y + KEY_Y + ROW / 2.0, s.on[3]);
+            for (top, over, on, a, b) in [
+                (KEY_Y, 8, 3, "Touche Calculatrice", "La touche du clavier ouvre Calco"),
+                (REP_Y, 12, 5, "Remplacer celle de Windows", "Quand tu l'ouvres, Calco vient"),
+            ] {
+                c.rrect(x, y + top - 0.5, CARD_W - 2.0 * IN, 1.0, 0.0, p.dim, 0.18);
+                self.row_glow(c, p, y + top, s.hover[over]);
+                Self::two_lines(c, p, x, y + top, a, b);
+                Self::draw_switch(c, p, right, y + top + ROW / 2.0, s.on[on]);
+            }
         }
 
         // Mises à jour

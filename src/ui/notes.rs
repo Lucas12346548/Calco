@@ -28,7 +28,7 @@ pub(super) struct Sheet {
 }
 
 /// Mode d'emploi, dans les paramètres. Un bouton, un titre, une explication. Sans explication, c'est un titre de partie.
-const HELP: [(Option<Act>, &str, &str); 46] = [
+const HELP: [(Option<Act>, &str, &str); 48] = [
     (None, "Les boutons du haut", ""),
     (Some(Act::History), "Historique", "Tes 50 derniers calculs, même après une fermeture. Clique sur une ligne pour reprendre son résultat. Effacer les supprime tous."),
     (Some(Act::Themes), "Thèmes", "Change les couleurs."),
@@ -71,6 +71,8 @@ const HELP: [(Option<Act>, &str, &str); 46] = [
     (None, "Fenêtre large", "L'historique reste ouvert à droite. Les paramètres et les thèmes s'ouvrent au même endroit, et le clavier marche toujours."),
     (None, "Grossir ou rapetisser", "Garde Ctrl et tourne la molette. Ctrl + 0 revient à la taille de base."),
     (None, "Déplacer", "Tire le haut de la fenêtre. Calco se rouvre au même endroit, à la même taille."),
+    (None, "Calco à la place de Windows", ""),
+    (None, "Remplacer celle de Windows", "Dans Paramètres, partie Utilisation. Quand tu ouvres la calculatrice de Windows, ancienne ou récente, elle se ferme et Calco vient. Un tout petit Calco invisible attend pour ça. Coupe le réglage et tout redevient comme avant."),
     (None, "Au clavier", ""),
     (None, "Ouvrir", "C convertir, F fonctions, H historique, T thèmes, S paramètres, F1 aide."),
     (None, "Taper", "R racine, P pi, ^ puissance, ! factorielle, F9 change le signe. Maj et une flèche sélectionnent, Ctrl + X coupe."),

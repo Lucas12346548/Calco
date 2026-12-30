@@ -4,6 +4,15 @@ Toutes les notes de version sont ici. Calco, GitHub et Discord lisent ce fichier
 
 Pour ajouter une version, écris une partie `## Version X` en haut de la liste. Range chaque changement sous une de ces catégories : `### ✨ Nouveautés`, `### 🔧 Améliorations`, `### 🐛 Corrections de bugs`, `### ⚡ Performances`, `### 🎨 Interface`. Une ligne par changement : `- **Titre** : explication.`
 
+## Version 1.8.0
+
+### ✨ Nouveautés
+- **Remplacer celle de Windows** : quand tu ouvres la calculatrice de Windows, Calco vient à sa place. À activer dans Paramètres, partie Utilisation.
+- **Toutes les versions** : la récente de Windows 10 et 11, l'ancienne de Windows 7, et l'ancienne remise sur Windows 10 ou 11.
+
+### 🔧 Améliorations
+- **Aide complétée** : elle explique ce réglage. F1 l'ouvre.
+
 ## Version 1.7.0
 
 ### ✨ Nouveautés

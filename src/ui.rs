@@ -81,6 +81,8 @@ pub enum Act {
     Reopen,
     Help,
     CalcKey,
+    /// Calco à la place de la calculatrice de Windows.
+    Replace,
     /// Garder l'historique après la fermeture.
     Keep,
     Smaller,
@@ -136,6 +138,7 @@ pub enum Effect {
     Rates,
     /// La touche Calculatrice du clavier ouvre Calco, ou non.
     CalcKey(bool),
+    Replace(bool),
     /// L'historique vient de changer.
     Record,
     /// L'historique vient d'être effacé.
@@ -179,6 +182,7 @@ pub struct Prefs {
     pub convert: u32,
     /// La touche Calculatrice du clavier ouvre Calco.
     pub calc_key: bool,
+    pub replace: bool,
     /// L'historique reste après la fermeture.
     pub keep: bool,
     /// Taille de la fenêtre, en pour cent.
@@ -190,7 +194,7 @@ pub const SIZES: (u32, u32) = (70, 300);
 
 impl Default for Prefs {
     fn default() -> Self {
-        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true, science: false, rad: false, convert: 0x01_03_07, calc_key: false, keep: true, size: 100 }
+        Self { theme: 0, follow: false, dark: DEFAULT_DARK, light: DEFAULT_LIGHT, animations: true, auto: true, science: false, rad: false, convert: 0x01_03_07, calc_key: false, replace: false, keep: true, size: 100 }
     }
 }
 
@@ -1233,6 +1237,11 @@ impl Ui {
                 self.prefs.calc_key = !self.prefs.calc_key;
                 self.mark_panel();
                 return Effect::CalcKey(self.prefs.calc_key);
+            }
+            Act::Replace => {
+                self.prefs.replace = !self.prefs.replace;
+                self.mark_panel();
+                return Effect::Replace(self.prefs.replace);
             }
             Act::Convert => {
                 self.conv.open = !self.conv.open;

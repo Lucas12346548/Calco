@@ -1,5 +1,5 @@
 //! Installation et désinstallation. Rien n'est remplacé avant que tout soit écrit et vérifié.
-use calco_core::touche;
+use calco_core::{touche, veille};
 use pose::paquet::Pack;
 use std::ffi::{OsString, c_void};
 use std::fs::{self, File, OpenOptions};
@@ -77,6 +77,15 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 }
 
 pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
+    let done = put(pack, job);
+    // La veille a été fermée le temps de l'échange. Elle reprend, même si l'installation a échoué.
+    let exe = job.folder.join(CALCO);
+    if veille::is_on(&exe) && exe.is_file() {
+        veille::start(&exe);
+    }
+    done
+}
+fn put(pack: &Pack, job: &Job) -> Result<(), Fail> {
     let stop = || if job.cancel.load(Relaxed) { Err(Fail::Canceled) } else { Ok(()) };
     if pack.items.iter().all(|i| i.name != CALCO) {
         return Err(Fail::Because(DAMAGED.into()));
@@ -173,6 +182,12 @@ pub fn install(pack: &Pack, job: &Job) -> Result<(), Fail> {
         if touche::is_on(&old.join(CALCO)) {
             touche::set(&job.folder.join(CALCO), true);
         }
+        // La veille aussi. Celle de l'ancien dossier se ferme pour libérer son fichier.
+        let watch = veille::is_on(&old.join(CALCO));
+        close_windows(&old, veille::CLASS);
+        if watch {
+            veille::set(&job.folder.join(CALCO), true);
+        }
         remove_files(&old);
     }
     (job.step)(1.0, "Terminé");
@@ -221,10 +236,13 @@ fn same_path(a: &Path, b: &Path) -> bool {
     c(a) == c(b)
 }
 
-/// Demande à Calco de se fermer, comme un clic sur la croix. Ne le tue jamais.
+/// Demande à Calco et à sa veille de se fermer, comme un clic sur la croix. Ne les tue jamais.
 fn close_calco(folder: &Path) -> bool {
+    [veille::CLASS, "CalcoWindow"].into_iter().fold(true, |ok, class| close_windows(folder, class) && ok)
+}
+fn close_windows(folder: &Path, class: &str) -> bool {
     let target = folder.join(CALCO);
-    let class = wide("CalcoWindow");
+    let class = wide(class);
     let mut all = true;
     unsafe {
         let mut waiting = Vec::new();
@@ -450,6 +468,7 @@ pub fn uninstall(folder: &Path, erase: bool, step: &dyn Fn(f32, &'static str)) -
     }
     step(0.8, "Registre");
     touche::set(&folder.join(CALCO), false);
+    veille::set(&folder.join(CALCO), false);
     delete_key(UNINSTALL);
     delete_key(OLD_KEY);
     if erase {

@@ -339,6 +339,11 @@ fn parametres() {
     let (x, y) = at(&mut ui, 8);
     assert_eq!((click(&mut ui, x, y), ui.prefs().calc_key), (Effect::CalcKey(true), true));
     assert_eq!((click(&mut ui, x, y), ui.prefs().calc_key), (Effect::CalcKey(false), false));
+    // Remplacer celle de Windows : coupé au départ.
+    assert!(!Prefs::default().replace && !ui.prefs().replace);
+    let (x, y) = at(&mut ui, 13);
+    assert_eq!((click(&mut ui, x, y), ui.prefs().replace), (Effect::Replace(true), true));
+    assert_eq!((click(&mut ui, x, y), ui.prefs().replace), (Effect::Replace(false), false));
     let (x, y) = at(&mut ui, 4);
     assert_eq!(click(&mut ui, x, y), Effect::Check);
     assert_eq!(click(&mut ui, x, y), Effect::None, "une seule recherche à la fois");

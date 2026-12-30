@@ -16,7 +16,7 @@ mod win {
     use calco_core::engine::map_char;
     use calco_core::ui::{Act, Effect, H, LOW, Net, Phase, Prefs, SIZES, Step, Ui, W, scale_for};
     use calco_core::units::Rates;
-    use calco_core::{notes, touche};
+    use calco_core::{notes, touche, veille};
     use calco_core::version::{CURRENT, FAILED, OFFLINE, UP_TO_DATE, is_newer, label, number};
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader};
@@ -239,6 +239,9 @@ mod win {
 
     pub fn run() {
         unsafe {
+            if std::env::args().any(|a| a == veille::WORD) {
+                return veille::run();
+            }
             let inst = GetModuleHandleW(null());
             let class = wide("CalcoWindow");
             // Touche Calculatrice du clavier : un Calco déjà ouvert passe devant.
@@ -327,6 +330,12 @@ mod win {
                 ui.set_net(Net::Never);
             }
             let auto = ui.prefs().auto;
+            // La veille a pu être fermée depuis l'ouverture de la session.
+            if ui.prefs().replace {
+                if let Ok(e) = std::env::current_exe() {
+                    veille::start(&e);
+                }
+            }
             ui.show_notes(&unread_notes());
             let mut app = App {
                 ui,
@@ -633,6 +642,7 @@ mod win {
             keep: reg_get("Garder", d.keep as u32) != 0,
             size: reg_get("Taille", d.size),
             calc_key: std::env::current_exe().is_ok_and(|e| touche::is_on(&e)),
+            replace: std::env::current_exe().is_ok_and(|e| veille::is_on(&e)),
         }
     }
     fn save_prefs(p: Prefs) {
@@ -839,6 +849,11 @@ mod win {
                 Effect::CalcKey(on) => {
                     if let Ok(e) = std::env::current_exe() {
                         touche::set(&e, on);
+                    }
+                }
+                Effect::Replace(on) => {
+                    if let Ok(e) = std::env::current_exe() {
+                        veille::set(&e, on);
                     }
                 }
                 Effect::Check => ask_updater(hwnd, Ask::Check),

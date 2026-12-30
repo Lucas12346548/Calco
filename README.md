@@ -155,7 +155,20 @@ Clique sur l'engrenage à côté de l'épingle, ou appuie sur S. Échap ferme le
 5. Taille de la fenêtre.
 6. Garder l'historique après la fermeture.
 7. Touche Calculatrice : la touche du clavier ouvre Calco à la place de la calculatrice de Windows. Si Calco est déjà ouvert, elle le ramène devant. Coupée au départ.
-8. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
+8. Remplacer celle de Windows : quand tu ouvres la calculatrice de Windows, Calco vient à sa place. Coupé au départ, [voir plus bas](#remplacer-celle-de-windows).
+9. Mises à jour : version installée, dernière version, dernière vérification et nouveautés.
+
+## Remplacer celle de Windows
+
+Active « Remplacer celle de Windows » dans Paramètres, partie Utilisation. Ensuite, le menu Démarrer, un raccourci, `calc` ou la touche du clavier ouvrent Calco.
+
+| Calculatrice | Où elle se trouve |
+| --- | --- |
+| La récente, du Store | Windows 10 et 11 |
+| L'ancienne, `win32calc.exe` | Windows 10 et 11 LTSC, Windows Server |
+| L'ancienne remise, `calc1.exe` ou un autre nom | Windows 10 et 11, avec un programme comme Old Calculator |
+
+Une copie invisible de Calco démarre avec ta session et attend. Windows la réveille seulement quand une fenêtre passe devant. Elle ferme la calculatrice de Windows puis ouvre Calco. Elle ne change rien dans Windows et ne demande pas les droits administrateur. Coupe le réglage, et elle s'arrête. Une calculatrice lancée en administrateur reste ouverte.
 
 ## Thèmes
 
@@ -215,7 +228,7 @@ Après une mise à jour, une petite fenêtre montre ce qui a changé. Elle s'aff
 
 ## Mémoire
 
-Calco 1.7.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
+Calco 1.8.0, chiffre du Gestionnaire des tâches, sur le Windows Server 2025 de GitHub à 100 % :
 
 | | RAM |
 | --- | --- |

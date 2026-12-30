@@ -19,22 +19,54 @@ jobs:
           New-Item -ItemType Directory essai | Out-Null
           Copy-Item target-essai/release/calco-maj.exe essai/Calco-maj.exe
           Get-Content dist/calco-update.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: calco
+          path: dist/
       - shell: pwsh
-        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
+        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule') && !contains(github.event.head_commit.message, 'remplacer seul')
         timeout-minutes: 8
         run: ./essais/windows.ps1
       - shell: pwsh
-        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
+        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule') && !contains(github.event.head_commit.message, 'remplacer seul')
         timeout-minutes: 18
         run: ./essais/fonctions.ps1
       - shell: pwsh
-        if: always()
+        if: always() && !contains(github.event.head_commit.message, 'remplacer seul')
         timeout-minutes: 14
         run: ./essais/fenetre.ps1
       - shell: pwsh
-        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule')
+        if: always() && !contains(github.event.head_commit.message, 'fenêtre seule') && !contains(github.event.head_commit.message, 'remplacer seul')
         timeout-minutes: 9
         run: ./essais/installateur.ps1
+      - name: Captures, en texte dans le journal
+        shell: pwsh
+        if: always()
+        run: |
+          foreach ($f in Get-ChildItem captures/*.png, maj-trouvee.png -ErrorAction SilentlyContinue) {
+            $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes($f)); $n = 0
+            for ($i = 0; $i -lt $t.Length; $i += 8000) { "PIX $($f.Name) $n $($t.Substring($i, [Math]::Min(8000, $t.Length - $i)))"; $n++ }
+          }
+
+  calculatrices:
+    needs: essais
+    if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        # L'ancienne seule, l'ancienne et la récente, puis la récente seule sur Windows 11.
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: calco
+          path: dist
+      - name: Remplacer la calculatrice de Windows
+        shell: pwsh
+        run: ./essais/remplacer.ps1
       - name: Captures, en texte dans le journal
         shell: pwsh
         if: always()

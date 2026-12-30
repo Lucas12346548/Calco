@@ -76,8 +76,27 @@ jobs:
         shell: pwsh
         run: ./essais/installateur.ps1
 
+  calculatrices:
+    needs: compiler
+    strategy:
+      fail-fast: false
+      matrix:
+        # L'ancienne seule, l'ancienne et la récente, puis la récente seule sur Windows 11.
+        os: [windows-2022, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: calco
+          path: dist
+      - name: Remplacer la calculatrice de Windows
+        shell: pwsh
+        run: ./essais/remplacer.ps1
+
   publier:
-    needs: [compiler, essai]
+    needs: [compiler, essai, calculatrices]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
