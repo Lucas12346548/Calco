@@ -10,10 +10,12 @@ public static class Cal {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr h, int a, out int v, int n);
+  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
+  static string T(IntPtr h) { var s = new StringBuilder(99); GetWindowText(h, s, 99); return s.ToString(); }
   static string C(IntPtr h) { var s = new StringBuilder(99); GetClassName(h, s, 99); return s.ToString(); }
   // Calculatrice de Windows visible à l'écran.
   public static IntPtr Vue() { IntPtr r = IntPtr.Zero; EnumWindows((h, l) => { if (!IsWindowVisible(h)) return true; int k; DwmGetWindowAttribute(h, 14, out k, 4); if (k != 0) return true;
-      var c = C(h); if (c == "CalcFrame" || c == "ApplicationFrameWindow" && Mes.Title(h) == "Calculator") { r = h; return false; } return true; }, IntPtr.Zero); return r; }
+      var c = C(h); if (c == "CalcFrame" || c == "ApplicationFrameWindow" && T(h) == "Calculator") { r = h; return false; } return true; }, IntPtr.Zero); return r; }
   // Attend Calco devant. Renvoie : temps avant Calco, puis temps pendant lequel l'autre s'est vue. -1 si Calco ne vient pas.
   public static int[] Suivre(int max) { var s = Stopwatch.StartNew(); double vu = 0, avant = 0; int venu = -1; while (s.ElapsedMilliseconds < max) { double t = s.Elapsed.TotalMilliseconds; if (Vue() != IntPtr.Zero) vu += t - avant; avant = t;
       if (venu < 0 && C(GetForegroundWindow()) == "CalcoWindow") venu = (int)t; if (venu >= 0 && t > venu + 1500) break; Thread.Sleep(4); } return new[] { venu, (int)vu }; }
